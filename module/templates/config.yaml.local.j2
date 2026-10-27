@@ -1,0 +1,29 @@
+# Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
+# Overlay auf /etc/crowdsec/config.yaml des Pakets crowdsec.
+common:
+  # Ins Journal statt nach /var/log/crowdsec.log
+  log_media: stdout
+db_config:
+  # Dataset <pool>/hv/crowdsec: verschlüsselt, repliziert (ADR 0023)
+  db_path: /srv/hv/crowdsec/crowdsec.db
+  use_wal: true
+api:
+  client:
+    credentials_path: /etc/crowdsec/local_api_credentials.yaml
+  server:
+    # Nicht 8080: Stalwart (Network=host) nutzt den Port
+    listen_uri: 127.0.0.1:8180
+    profiles_path: /etc/havora/crowdsec/profiles.yaml
+    console_path: /etc/havora/crowdsec/console.yaml
+    online_client:
+{%- if config.crowdsec.capi %}
+      # crowdsec.capi: true – Anmeldung per havora-crowdsec sync
+      credentials_path: /etc/crowdsec/online_api_credentials.yaml
+{%- else %}
+      # crowdsec.capi: false – leere Datei, keine Verbindung zur Central API
+      credentials_path: /etc/havora/crowdsec/online_api_credentials.yaml
+{%- endif %}
+prometheus:
+  # Für Checkmk (später), nur lokal
+  listen_addr: 127.0.0.1
+  listen_port: 6060

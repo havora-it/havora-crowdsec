@@ -1,0 +1,5 @@
+# Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
+# Nach dem Entsperren: CrowdSec starten, auch wenn Tang erst später
+# erreichbar war und der Start beim Boot an der Abhängigkeit scheiterte.
+[Service]
+ExecStartPost=/bin/systemctl start --no-block crowdsec.service crowdsec-firewall-bouncer.service havora-crowdsec-sync.service

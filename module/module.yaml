@@ -1,0 +1,78 @@
+# CrowdSec-Grundstufe (Paket havora-crowdsec, ADR 0004, ADR 0023):
+# Engine und LAPI nativ als systemd-Dienste (Upstream-Pakete crowdsec und
+# crowdsec-firewall-bouncer-nftables), kein Dienstnutzer, kein Container.
+name: crowdsec
+package: havora-crowdsec
+tier: base
+# LAPI-Datenbank (SQLite mit WAL), Stand der Blocklisten. Verschlüsselt und
+# repliziert: IP-Adressen sind personenbezogene Daten.
+datasets:
+  - name: crowdsec
+    properties: {recordsize: 16K}
+requires: [host]
+secrets:
+  # API-Schlüssel des nftables-Bouncers; havora-crowdsec sync trägt ihn in
+  # die LAPI ein
+  - {name: crowdsec_bouncer_key, type: token}
+files:
+  # Overlay von CrowdSec: Die config.yaml des Pakets bleibt unverändert.
+  # LAPI und Datenbank liest die Engine nur beim Start.
+  - template: config.yaml.local.j2
+    dest: /etc/crowdsec/config.yaml.local
+    check: [crowdsec, -c, /etc/crowdsec/config.yaml, -t, -error]
+    reload: [crowdsec.service]
+    restart: true
+  # Leer: CAPI aus (crowdsec.capi: false); config.yaml.local zeigt darauf
+  - template: online_api_credentials.yaml.j2
+    dest: /etc/havora/crowdsec/online_api_credentials.yaml
+    mode: "0600"
+  - template: profiles.yaml.j2
+    dest: /etc/havora/crowdsec/profiles.yaml
+    reload: [crowdsec.service]
+    restart: true
+  - template: console.yaml.j2
+    dest: /etc/havora/crowdsec/console.yaml
+    reload: [crowdsec.service]
+    restart: true
+  - template: acquis-host.yaml.j2
+    dest: /etc/crowdsec/acquis.d/havora-host.yaml
+    check: [crowdsec, -c, /etc/crowdsec/config.yaml, -t, -error]
+    reload: [crowdsec.service]
+  # Systemd-Ergänzungen erst mit apply: Beim Installieren der Pakete gibt es
+  # unlock.conf noch nicht, die Abhängigkeit ließe den Start scheitern
+  - template: crowdsec.service.conf.j2
+    dest: /etc/systemd/system/crowdsec.service.d/10-havora.conf
+    daemon_reload: true
+    reload: [crowdsec.service]
+    restart: true
+  - template: bouncer.service.conf.j2
+    dest: /etc/systemd/system/crowdsec-firewall-bouncer.service.d/10-havora.conf
+    daemon_reload: true
+    reload: [crowdsec-firewall-bouncer.service]
+    restart: true
+  - template: hubupdate.service.conf.j2
+    dest: /etc/systemd/system/crowdsec-hubupdate.service.d/10-havora.conf
+    daemon_reload: true
+  # Nach dem Entsperren (auch verspätet, Tang erst später erreichbar)
+  - template: unlock.service.conf.j2
+    dest: /etc/systemd/system/havora-unlock.service.d/50-havora-crowdsec.conf
+    daemon_reload: true
+  # Allowlist, Listen, Einstellungen für havora-crowdsec (sync, import,
+  # status); 0600 wegen der Tokens eigener Listen
+  - template: havora.json.j2
+    dest: /etc/havora/crowdsec/havora.json
+    mode: "0600"
+    reload: [havora-crowdsec-sync.service]
+  # Erst den Schlüssel in der LAPI eintragen (sync), dann den Bouncer
+  # neu starten
+  - template: bouncer.yaml.local.j2
+    dest: /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local
+    mode: "0600"
+    check: [crowdsec-firewall-bouncer, -c, /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml, -t]
+    reload: [havora-crowdsec-sync.service, crowdsec-firewall-bouncer.service]
+    restart: true
+enable:
+  - crowdsec.service
+  - havora-crowdsec-sync.service
+  - crowdsec-firewall-bouncer.service
+  - havora-crowdsec-import.timer

@@ -1,0 +1,8 @@
+# Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
+# SSH des Hosts über das Journal (Collection crowdsecurity/sshd). SSH ist nur
+# intern erreichbar; private Adressen verwirft crowdsecurity/whitelists.
+source: journalctl
+journalctl_filter:
+  - _SYSTEMD_UNIT=ssh.service
+labels:
+  type: syslog

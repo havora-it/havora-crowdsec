@@ -1,0 +1,11 @@
+# Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
+{% if config.crowdsec.hub_auto_update -%}
+# crowdsec.hub_auto_update: true – Hub-Inhalte täglich aktualisieren
+# (crowdsec-hubupdate.timer des Pakets)
+{%- else -%}
+# crowdsec.hub_auto_update: false – Hub-Inhalte nur über havora-crowdsec sync
+# (fehlende Einträge), keine ungeprüften Änderungen. Der Timer des Pakets
+# bleibt, der Dienst wird übersprungen (ExecCondition, kein Fehler).
+[Service]
+ExecCondition=/bin/false
+{%- endif %}

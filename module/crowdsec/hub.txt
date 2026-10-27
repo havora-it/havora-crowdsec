@@ -1,0 +1,4 @@
+# Hub-Einträge des Moduls (havora-crowdsec sync installiert fehlende):
+# <typ> <name>, typ: collections | parsers | scenarios | postoverflows | contexts
+collections crowdsecurity/linux
+collections crowdsecurity/sshd

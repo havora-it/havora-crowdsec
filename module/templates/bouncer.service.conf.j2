@@ -1,0 +1,22 @@
+# Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
+# Eigene Tabellen ip crowdsec / ip6 crowdsec6 (Priorität -10, vor inet host)
+[Unit]
+After=crowdsec.service
+Requires=crowdsec.service
+
+[Service]
+CapabilityBoundingSet=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+MemoryHigh=64M
+MemoryMax=128M
