@@ -1,0 +1,7 @@
+/debian/.debhelper/
+/debian/havora-crowdsec/
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper.log
+/debian/debhelper-build-stamp
+__pycache__/

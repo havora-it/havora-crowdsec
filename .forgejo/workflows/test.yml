@@ -1,0 +1,18 @@
+# Lint, Tests, Paketbau und Installationstest (tests/ci.sh) bei jedem Push
+# und Pull Request. Läuft im nackten Container debian-13 (Runner der
+# bashclub-Infrastruktur), den der Job verändern darf. Braucht Netz:
+# crowdsec von packagecloud, Hub von CrowdSec.
+name: Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: debian-13
+    steps:
+      - uses: https://code.bashclub.org/bashclub/ci-tools/setup-distro@v1
+      - uses: actions/checkout@v4
+      - name: Lint, Tests, Paketbau, Installationstest
+        run: sh tests/ci.sh
