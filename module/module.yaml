@@ -15,13 +15,6 @@ secrets:
   # die LAPI ein
   - {name: crowdsec_bouncer_key, type: token}
 files:
-  # Overlay von CrowdSec: Die config.yaml des Pakets bleibt unverändert.
-  # LAPI und Datenbank liest die Engine nur beim Start.
-  - template: config.yaml.local.j2
-    dest: /etc/crowdsec/config.yaml.local
-    check: [crowdsec, -c, /etc/crowdsec/config.yaml, -t, -error]
-    reload: [crowdsec.service]
-    restart: true
   # Leer: CAPI aus (crowdsec.capi: false); config.yaml.local zeigt darauf
   - template: online_api_credentials.yaml.j2
     dest: /etc/havora/crowdsec/online_api_credentials.yaml
@@ -32,6 +25,14 @@ files:
     restart: true
   - template: console.yaml.j2
     dest: /etc/havora/crowdsec/console.yaml
+    reload: [crowdsec.service]
+    restart: true
+  # Overlay von CrowdSec: Die config.yaml des Pakets bleibt unverändert.
+  # Nach den Dateien, auf die es zeigt (sonst scheitert die Prüfung).
+  # LAPI und Datenbank liest die Engine nur beim Start.
+  - template: config.yaml.local.j2
+    dest: /etc/crowdsec/config.yaml.local
+    check: [crowdsec, -c, /etc/crowdsec/config.yaml, -t, -error]
     reload: [crowdsec.service]
     restart: true
   - template: acquis-host.yaml.j2
