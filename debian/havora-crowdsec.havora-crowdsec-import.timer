@@ -1,0 +1,10 @@
+[Unit]
+Description=Havora Workspace: CrowdSec-Blocklisten prüfen (Abstand je Liste: interval)
+Documentation=man:havora-crowdsec(8)
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

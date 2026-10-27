@@ -1,0 +1,11 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+# Aktivieren und Starten übernimmt havora apply (module.yaml: enable). Ein
+# Upgrade stoppt nichts: sync ist ein Oneshot mit RemainAfterExit, apply
+# müsste ihn sonst jedes Mal neu starten.
+override_dh_installsystemd:
+	dh_installsystemd --name=havora-crowdsec-sync --no-enable --no-start --no-stop-on-upgrade
+	dh_installsystemd --name=havora-crowdsec-import --no-enable --no-start --no-stop-on-upgrade
+	dh_installsystemd --name=havora-crowdsec-import@ --no-enable --no-start --no-stop-on-upgrade
