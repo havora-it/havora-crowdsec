@@ -1,11 +1,63 @@
 #!/bin/sh
-# Lint in Debian (als root, verändert das System: nur in einem
-# Wegwerf-Container). Aufruf aus tests/run-in-container.sh (podman) oder
-# direkt im CI-Container. $1: Quellverzeichnis (Standard: dieses Repo)
+# Lint, Tests, Paketbau und Installationstest in Debian (als root, verändert
+# das System: nur in einem Wegwerf-Container). Aufruf aus
+# tests/run-in-container.sh (podman) oder direkt im CI-Container.
+# $1: Quellverzeichnis (Standard: dieses Repo)
+# Braucht Netz: crowdsec und den Bouncer von packagecloud (upstream/), Hub.
 set -eu
 src=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends \
-	shellcheck pyflakes3 gitleaks >/dev/null
+	build-essential shellcheck pyflakes3 gitleaks python3-pytest python3-yaml python3-jsonschema \
+	python3-jinja2 debhelper devscripts lintian fakeroot gpg ca-certificates systemd >/dev/null
 cp -a "$src" /build && cd /build
 sh tests/lint.sh
+python3 -m pytest -q -p no:cacheprovider tests
+dpkg-buildpackage -us -uc -b >/dev/null
+lintian --fail-on error,warning ../havora-crowdsec_*.deb
+
+# Platzhalter für havora-core, havora-host und havora-firewall (eigene Repos)
+for p in havora-core havora-host havora-firewall; do
+	mkdir -p /tmp/$p/DEBIAN
+	printf "Package: %s\nVersion: 0.5.0\nArchitecture: all\nMaintainer: Test <test@example.org>\nDescription: Platzhalter\n" $p > /tmp/$p/DEBIAN/control
+	dpkg-deb -b /tmp/$p /tmp/$p.deb >/dev/null
+done
+DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-host.deb /tmp/havora-firewall.deb >/dev/null
+# Ohne laufendes systemd: Die Maintainer-Skripte von crowdsec rufen
+# systemctl start, das hier scheitern würde. Bis nach der Installation ein
+# systemctl, das nichts tut
+dpkg-divert --local --rename --add /usr/bin/systemctl >/dev/null
+printf '#!/bin/sh\nexit 0\n' > /usr/bin/systemctl
+chmod +x /usr/bin/systemctl
+
+# Paketquelle von CrowdSec mit geprüftem Schlüssel, CAPI per debconf aus
+sh upstream/apt-source.sh
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-crowdsec_*.deb >/dev/null
+dpkg --compare-versions "$(dpkg-query -W -f '${Version}' crowdsec)" ge 1.8
+test -x /usr/sbin/havora-crowdsec
+test -f /usr/share/havora/modules/crowdsec/module.yaml
+test -f /usr/share/havora/modules/crowdsec/crowdsec/hub.txt
+test -f /usr/share/havora-crowdsec/blocklists.json
+test -x /usr/lib/check_mk_agent/local/havora-crowdsec
+# debconf-Vorbelegung wirkt: keine Anmeldung bei der Central API
+test ! -s /etc/crowdsec/online_api_credentials.yaml
+havora-crowdsec --version
+rm /usr/bin/systemctl
+dpkg-divert --local --rename --remove /usr/bin/systemctl >/dev/null
+systemd-analyze verify /usr/lib/systemd/system/havora-crowdsec-sync.service \
+	/usr/lib/systemd/system/havora-crowdsec-import.service \
+	/usr/lib/systemd/system/havora-crowdsec-import.timer \
+	/usr/lib/systemd/system/havora-crowdsec-import@e2e.service
+echo "Installationstest OK"
+
+# Mit echtem cscli und laufender Engine (cscli prüft Decisions über die
+# LAPI): Import, Generationswechsel, Allowlist
+printf 'common:\n  log_media: stdout\napi:\n  server:\n    listen_uri: 127.0.0.1:8180\n' > /etc/crowdsec/config.yaml.local
+cscli --error machines add havora --auto --force --url http://127.0.0.1:8180
+crowdsec -c /etc/crowdsec/config.yaml > /tmp/crowdsec.log 2>&1 &
+engine=$!
+trap 'kill "$engine" 2>/dev/null || true' EXIT
+python3 -c 'import sys; sys.path.insert(0, "tests"); from conftest import load_tool; load_tool().wait_lapi(60)' \
+	|| { tail -20 /tmp/crowdsec.log; exit 1; }
+HAVORA_TEST_CSCLI=1 python3 -m pytest -q -p no:cacheprovider tests/test_cscli.py
