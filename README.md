@@ -4,8 +4,97 @@ Repo `freehold-crowdsec` (interner Codename, siehe `freehold-docs/architektur/re
 
 CrowdSec-Grundstufe von Havora Workspace nach ADR 0004 und ADR 0023 (Meilenstein M1): Engine und Local API nativ, nftables-Bouncer mit eigenen Tabellen, Allowlist gegen Aussperren, freie Blocklisten. Basismodul `crowdsec` für `havora`.
 
+Stand 0.1.0. Noch offen bzw. folgt:
+- **Paketquelle:** `crowdsec` und `crowdsec-firewall-bouncer-nftables` kommen bis zum Spiegel (Pulp → `apt.havora-it.de`, ADR 0023 Option A3) direkt von packagecloud (`upstream/apt-source.sh`, nur Tests).
+- **debconf-Vorbelegung** `crowdsec/capi=false` gehört in den Installer (`havora-iso`) bzw. vor die erste Installation; bis dahin setzt sie der Test selbst. Ohne sie meldet das postinst des Upstream-Pakets die Maschine sofort bei der Central API an. `havora-crowdsec sync` leert die Zugangsdaten danach und warnt; genutzt werden sie ohnehin nicht (`config.yaml.local`).
+- **M2:** Caddy-Bouncer (in `havora-caddy`), AppSec auf `127.0.0.1:7422`, crowdsec-web-ui als Quadlet.
+- **Console-Anmeldung** (`crowdsec.console: true`) ist noch Handarbeit (`cscli console enroll`).
+
+## Modul crowdsec
+
+`/usr/share/havora/modules/crowdsec/`, kein Dienstnutzer (Engine liest das Journal aller Dienstnutzer). `havora apply` legt an:
+
+| Was | Wo |
+|---|---|
+| Dataset für die LAPI-Datenbank (SQLite mit WAL) und den Stand der Listen | `rpool/hv/crowdsec` (recordsize 16K) → `/srv/hv/crowdsec` |
+| Overlay der Paketkonfiguration: LAPI `127.0.0.1:8180`, Prometheus `127.0.0.1:6060`, Journal statt Logdatei, CAPI nur mit `crowdsec.capi` | `/etc/crowdsec/config.yaml.local` |
+| Profile mit `crowdsec.ban_duration` (Vorgabe 4h), Console-Freigaben aus | `/etc/havora/crowdsec/{profiles,console}.yaml` |
+| SSH-Erfassung über das Journal (`_SYSTEMD_UNIT=ssh.service`) | `/etc/crowdsec/acquis.d/havora-host.yaml` |
+| Bouncer: LAPI 8180, eigener Schlüssel (Secret `crowdsec_bouncer_key`), Modus nftables | `/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local` (0600) |
+| Drop-ins: Start erst nach dem Entsperren, Härtung, `MemoryHigh`/`MemoryMax`; Hub-Update aus (`crowdsec.hub_auto_update`) | `/etc/systemd/system/{crowdsec,crowdsec-firewall-bouncer,crowdsec-hubupdate,havora-unlock}.service.d/` |
+| Eingabe für `havora-crowdsec`: Allowlist, Listen, Tokens | `/etc/havora/crowdsec/havora.json` (0600) |
+
+Aktiviert: `crowdsec.service`, `havora-crowdsec-sync.service`, `crowdsec-firewall-bouncer.service`, `havora-crowdsec-import.timer`. Kein Firewall-Snippet: Nichts ist öffentlich oder intern erreichbar.
+
+- **Tabellen:** Der Bouncer legt `ip crowdsec` und `ip6 crowdsec6` an (Hooks `input` und `forward`, Priorität −10, also vor `inet host`). `havora-firewall reload` ersetzt nur `inet host`, der Bouncer nur seine eigenen.
+- **Entsperren:** Engine und Bouncer starten nur mit eingehängtem `/srv/hv/crowdsec` und nach `havora-unlock.service`. War Tang beim Boot nicht erreichbar, startet `havora-unlock` sie nach dem Entsperren (`ExecStartPost`).
+- **Härtung:** Die Engine läuft als root (Journal aller Dienstnutzer), mit `ProtectSystem=strict`, `NoNewPrivileges`, `PrivateTmp`, `PrivateDevices`, `RestrictAddressFamilies` u. a., `MemoryHigh=192M`/`MemoryMax=384M` (gemessen: ~115 MB mit 1 850 Decisions). Bouncer nur mit `CAP_NET_ADMIN`, `MemoryMax=128M` (~12 MB).
+
+### havora-crowdsec sync
+
+Oneshot `havora-crowdsec-sync.service`, den `apply` bei Änderungen an `havora.json` oder am Bouncer-Schlüssel neu startet:
+- entfernt `acquis.d/setup.*.yaml` aus `cscli setup` des Pakets (Erfassung kommt nur aus den Modulen),
+- CAPI: bei `capi: false` keine Zugangsdaten, bei `true` `cscli capi register`,
+- Maschine `havora` und Bouncer `havora-firewall` in der LAPI (die Datenbank liegt nicht mehr dort, wo das Paket sie angelegt hat),
+- fehlende Hub-Einträge der Module (`<modul>/crowdsec/hub.txt`, hier `crowdsecurity/linux`, `crowdsecurity/sshd`); braucht dann das Hub-CDN,
+- startet die Engine neu, falls sie noch mit der Paketkonfiguration läuft,
+- gleicht die LAPI-Allowlist `havora` ab.
+
+### Allowlist (Aussperrschutz)
+
+Automatisch: WireGuard-Netz, `allowed_ips` aller Peers, deren öffentliche Endpunkte, `access.internal_networks`, Tang-Server, Checkmk-Server, Replikationsziel; dazu `crowdsec.allowlist` (z. B. die feste IP des Büros: Fehlanmeldungen mehrerer Mitarbeiter hinter einer NAT-Adresse sperrten sonst das ganze Büro aus). Namen löst `sync` bei jedem Lauf auf; ist einer nicht auflösbar, wird nichts entfernt. Adressen der Allowlist sperrt weder ein Szenario noch eine Liste noch `cscli decisions add`. Private Adressen verwirft schon der Parser `crowdsecurity/whitelists`.
+
+**Notzugang** über die Konsole des Anbieters: `cscli decisions delete --all` bzw. `systemctl stop crowdsec-firewall-bouncer` (entfernt die Tabellen).
+
+### Blocklisten
+
+`havora-crowdsec-import.timer` prüft alle 15 Minuten, welche Liste fällig ist (`interval`); sofort: `systemctl start havora-crowdsec-import@<liste>.service`. Der Importer (nur Standardbibliothek) lädt per HTTPS (ETag/If-Modified-Since, 60 s, höchstens 32 MiB) oder aus einer lokalen Datei (`file:///…`), prüft das Format und verwirft
+- reservierte Netze: `0.0.0.0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`, `172.16/12`, `192.168/16`, `224/3`, `::`, `::1`, `::ffff:0:0/96`, `fe80::/10`, `fc00::/7`, `ff00::/8`,
+- Netze kürzer als /8 bzw. /19 (IPv6),
+- alles, was die Allowlist berührt (Netze aus `havora.json`; Namen prüft die LAPI).
+
+Die Bouncer-Kette liegt vor `iifname "lo" accept` von `inet host`; ein Eintrag wie `127.0.0.0/8` sperrte Loopback, WireGuard und das LAN.
+
+**Ohne Lücke, ohne Doppelte:** Decisions tragen das Szenario `havora-list:<liste>:<a|b>`. Ein neuer Stand kommt unter der anderen Generation hinzu, danach wird die alte gelöscht. Die LAPI meldet dem Bouncer eine gelöschte Decision nicht, solange für dieselbe Adresse eine andere gilt; in der Sandbox geprüft, das nft-Set blieb durchgehend vollständig. Schlägt ein Abruf fehl oder ist die Liste leer, bleiben die bisherigen Decisions bis zum Ablauf (`duration` ≥ 2 × `interval`, sonst lehnt `sync` die Liste ab). Stand je Liste mit Zeit, Anzahl, verworfenen Einträgen und Copyright-Zeile: `/srv/hv/crowdsec/lists/<liste>.json`.
+
+**Messung** (Sandbox, crowdsec 1.8.2, 2026-10-27): Spamhaus DROP 1 760 Netze, `cscli decisions import` 0,22 s, DROPv6 92 Netze 0,09 s, `decisions delete --scenario` 0,13 s. Ein zweiter Import mit demselben Grund legt **alle Einträge neu an** (3 520 Decisions statt 1 760); bei 24h/72h wären es bis zu drei Kopien. Mit dem Generationswechsel bleibt es bei einer (kurz zwei).
+
+| Liste | Quelle | Intervall / Gültigkeit | Vorgabe |
+|---|---|---|---|
+| `spamhaus-drop` | Spamhaus DROP, IPv4 | 24h / 72h | an |
+| `spamhaus-dropv6` | Spamhaus DROPv6 | 24h / 72h | an |
+| `feodo` | abuse.ch Feodo Tracker | 1h / 4h | aus (Nutzungsbedingungen ungeklärt) |
+| `blocklist-de` | blocklist.de | 1h / 4h | aus (Zustimmung für kommerzielle Nutzung fehlt) |
+
+Eigene Listen in `crowdsec.blocklists` (Formate `values`, `csv`, `json`, `spamhaus`; optional `auth: secret:<name>` als Bearer-Token). Nicht aufgenommen (ADR 0023): DShield (nicht kommerziell), FireHOL Level 1 (enthält Bogons), CINS, ET, IPsum.
+
+### Daten Dritter
+
+**Spamhaus DROP und DROPv6: Daten von The Spamhaus Project** (https://www.spamhaus.org/drop/). Kostenlos nutzbar unabhängig von Größe und Art des Unternehmens; Namensnennung Pflicht; Abruf höchstens einmal je Stunde (hier einmal am Tag); Bedingungen: https://www.spamhaus.org/drop/terms/. Die Namensnennung steht auch in `debian/copyright` und im Checkmk-Status.
+
+### Status
+
+Checkmk-Local-Check `Havora CrowdSec` (`/usr/lib/check_mk_agent/local/havora-crowdsec`): CRIT, wenn Daten gesperrt, Engine oder Bouncer aus, der Bouncer seit 5 min nicht abgerufen hat oder die Decisions einer Liste ausgelaufen sind; WARN, wenn der Stand einer Liste älter als 2 × `interval` ist. Metrik `list_entries`.
+
+### Antwortdatei
+
+```yaml
+crowdsec:
+  capi: false              # Vorgabe
+  console: false           # true verlangt capi: true
+  hub_auto_update: false   # Vorgabe; true: crowdsec-hubupdate.timer täglich
+  ban_duration: 4h
+  allowlist: [198.51.100.20]
+  default_blocklists: {spamhaus-drop: true, spamhaus-dropv6: true, feodo: false, blocklist-de: false}
+  blocklists:
+    - {name: kunde-extra, url: https://example.org/bad.txt, format: values, interval: 1h, duration: 4h,
+       auth: secret:kunde_extra_token}
+```
+
 ## Bauen und testen
 
 ```
 tests/run-in-container.sh        # SUITE=trixie (Standard)
 ```
+
+`tests/ci.sh` (auch in der Forgejo-CI): Lint (shellcheck, pyflakes3, gitleaks), pytest (Parser, Filter, Generationswechsel, Abgleich, Status, Rendern der Vorlagen, Schema), Paketbau, lintian, Installation mit `crowdsec` und Bouncer von packagecloud (Fingerabdruck geprüft, CAPI per debconf aus), `systemd-analyze verify`, danach Import und Allowlist mit echtem `cscli` und laufender Engine. Braucht Netz. E2E auf der VM: `freehold-vm/proxmox/run-s1.sh`.
