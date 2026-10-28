@@ -1,0 +1,8 @@
+# Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
+# Overlay auf crowdsec-firewall-bouncer.yaml des Pakets.
+mode: nftables
+api_url: http://127.0.0.1:8180/
+api_key: {{ secret('crowdsec_bouncer_key') }}
+log_mode: stdout
+deny_action: DROP
+deny_log: false

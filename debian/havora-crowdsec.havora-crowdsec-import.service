@@ -1,0 +1,21 @@
+[Unit]
+Description=Havora Workspace: fällige CrowdSec-Blocklisten importieren
+Documentation=man:havora-crowdsec(8)
+After=crowdsec.service havora-crowdsec-sync.service network-online.target
+Wants=network-online.target
+ConditionPathIsMountPoint=/srv/hv/crowdsec
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/havora-crowdsec import
+Nice=10
+ProtectSystem=strict
+ReadWritePaths=/srv/hv/crowdsec
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+MemoryMax=256M

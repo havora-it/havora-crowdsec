@@ -1,0 +1,49 @@
+{#- Eingabe für havora-crowdsec (sync, import, status). Von havora verwaltet. -#}
+{%- set cs = config.crowdsec -%}
+{%- set access = config.access -%}
+{%- set ns = namespace(networks=[], hosts=[], custom=[]) -%}
+{%- set ns.networks = ns.networks + [{"value": access.wireguard.address | network, "comment": "WireGuard-Netz"}] -%}
+{%- for peer in access.wireguard.peers -%}
+  {%- for net in peer.allowed_ips -%}
+    {%- set ns.networks = ns.networks + [{"value": net, "comment": "WireGuard-Peer " ~ peer.name}] -%}
+  {%- endfor -%}
+  {%- if peer.endpoint is defined -%}
+    {%- set ns.hosts = ns.hosts + [{"value": peer.endpoint, "kind": "endpoint", "comment": "Endpunkt WireGuard-Peer " ~ peer.name}] -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- for net in access.internal_networks -%}
+  {%- set ns.networks = ns.networks + [{"value": net, "comment": "access.internal_networks"}] -%}
+{%- endfor -%}
+{%- for value in cs.allowlist -%}
+  {%- set ns.networks = ns.networks + [{"value": value, "comment": "crowdsec.allowlist"}] -%}
+{%- endfor -%}
+{%- set tang = config.storage.encryption.get("tang") -%}
+{%- if config.storage.encryption.method == "tang-sss" and tang -%}
+  {%- for server in tang.servers -%}
+    {%- set ns.hosts = ns.hosts + [{"value": server.url, "kind": "url", "comment": "Tang-Server"}] -%}
+  {%- endfor -%}
+{%- endif -%}
+{%- set checkmk = config.get("monitoring", {}).get("checkmk") -%}
+{%- if checkmk -%}
+  {%- set ns.hosts = ns.hosts + [{"value": checkmk.server, "kind": "host", "comment": "Checkmk-Server"}] -%}
+{%- endif -%}
+{%- set zsync = config.get("backup", {}).get("zsync", {}) -%}
+{%- if zsync.get("enabled") and zsync.get("target") -%}
+  {%- set ns.hosts = ns.hosts + [{"value": zsync.target, "kind": "host", "comment": "Replikationsziel"}] -%}
+{%- endif -%}
+{%- for item in cs.blocklists -%}
+  {%- set entry = {"name": item.name, "url": item.url, "format": item.format, "interval": item.interval, "duration": item.duration} -%}
+  {%- if item.auth is defined -%}
+    {%- set entry = dict(entry, token=secret(item.auth | replace("secret:", "", 1))) -%}
+  {%- endif -%}
+  {%- set ns.custom = ns.custom + [entry] -%}
+{%- endfor -%}
+{{ {
+  "capi": cs.capi,
+  "console": cs.console,
+  "hub_auto_update": cs.hub_auto_update,
+  "ban_duration": cs.ban_duration,
+  "allowlist": {"networks": ns.networks, "hosts": ns.hosts},
+  "default_blocklists": cs.default_blocklists,
+  "blocklists": ns.custom,
+} | tojson(indent=2) }}

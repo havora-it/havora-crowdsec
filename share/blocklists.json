@@ -1,0 +1,42 @@
+{
+  "spamhaus-drop": {
+    "url": "https://www.spamhaus.org/drop/drop_v4.json",
+    "format": "spamhaus",
+    "interval": "24h",
+    "duration": "72h",
+    "min_interval": "1h",
+    "title": "Spamhaus DROP (IPv4)",
+    "attribution": "Spamhaus DROP: The Spamhaus Project, https://www.spamhaus.org/drop/",
+    "terms": "https://www.spamhaus.org/drop/terms/"
+  },
+  "spamhaus-dropv6": {
+    "url": "https://www.spamhaus.org/drop/drop_v6.json",
+    "format": "spamhaus",
+    "interval": "24h",
+    "duration": "72h",
+    "min_interval": "1h",
+    "title": "Spamhaus DROP (IPv6)",
+    "attribution": "Spamhaus DROPv6: The Spamhaus Project, https://www.spamhaus.org/drop/",
+    "terms": "https://www.spamhaus.org/drop/terms/"
+  },
+  "feodo": {
+    "url": "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt",
+    "format": "values",
+    "interval": "1h",
+    "duration": "4h",
+    "min_interval": "5m",
+    "title": "abuse.ch Feodo Tracker (Botnet-C2)",
+    "attribution": "Feodo Tracker: abuse.ch, https://feodotracker.abuse.ch/",
+    "terms": "https://abuse.ch/terms-of-use/"
+  },
+  "blocklist-de": {
+    "url": "https://lists.blocklist.de/lists/all.txt",
+    "format": "values",
+    "interval": "1h",
+    "duration": "4h",
+    "min_interval": "30m",
+    "title": "blocklist.de (alle Angriffe, 48 h)",
+    "attribution": "blocklist.de, https://www.blocklist.de/",
+    "terms": "https://www.blocklist.de/de/rbldns.html"
+  }
+}

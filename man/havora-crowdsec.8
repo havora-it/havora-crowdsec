@@ -1,0 +1,57 @@
+.TH HAVORA-CROWDSEC 8 2026-10-27 "havora-crowdsec" "Havora Workspace"
+.SH NAME
+havora-crowdsec \- CrowdSec auf Havora-Servern abgleichen, Blocklisten importieren, Status
+.SH ÜBERSICHT
+.B havora-crowdsec sync
+.br
+.B havora-crowdsec import
+[\fB\-\-force\fR] [\fIliste\fR ...]
+.br
+.B havora-crowdsec status
+.SH BESCHREIBUNG
+Havora Workspace betreibt CrowdSec nativ: Engine und Local API
+(\fIcrowdsec.service\fR, nur \fI127.0.0.1:8180\fR) und den nftables-Bouncer
+(\fIcrowdsec-firewall-bouncer.service\fR, Tabellen \fBip crowdsec\fR und
+\fBip6 crowdsec6\fR vor \fBinet host\fR). Die Konfiguration schreibt
+\fBhavora apply\fR aus dem Abschnitt \fBcrowdsec\fR der Antwortdatei
+(Modul crowdsec). Die Datenbank liegt im verschlüsselten Dataset
+\fI<pool>/hv/crowdsec\fR; ohne entsperrte Daten laufen Engine und Bouncer nicht.
+.TP
+.B sync
+Aufruf durch \fIhavora-crowdsec-sync.service\fR, den \fBhavora apply\fR
+bei Änderungen neu startet. Entfernt die Erfassung aus \fBcscli setup\fR
+der Paketinstallation, hält die Central API aus (\fBcrowdsec.capi\fR),
+trägt Maschine und Bouncer-Schlüssel in die LAPI ein, installiert fehlende
+Hub-Einträge der Module (\fI/usr/share/havora/modules/*/crowdsec/hub.txt\fR)
+und gleicht die Allowlist \fBhavora\fR ab: WireGuard-Netz und Peers,
+\fBaccess.internal_networks\fR, Tang, Checkmk, Replikationsziel und
+\fBcrowdsec.allowlist\fR. Adressen darin sperrt weder ein Szenario noch
+eine Liste noch \fBcscli decisions add\fR.
+.TP
+.B import
+Aufruf durch \fIhavora-crowdsec-import.timer\fR alle 15 Minuten; importiert
+jede aktive Liste, deren \fBinterval\fR abgelaufen ist. Mit Namen sofort
+(\fBsystemctl start havora-crowdsec-import@\fIliste\fB.service\fR).
+Verworfen werden reservierte Netze (RFC 1918, CGNAT, Loopback,
+Link-local, ULA, Multicast), Netze größer als /8 bzw. /19 (IPv6) und alles,
+was die Allowlist berührt. Decisions tragen das Szenario
+\fBhavora-list:\fIliste\fB:\fIa\fR|\fIb\fR; ein neuer Stand kommt unter der
+anderen Generation hinzu, erst dann wird der alte gelöscht. Scheitert ein
+Abruf, bleiben die bisherigen Decisions bis zum Ablauf (\fBduration\fR).
+Stand je Liste: \fI/srv/hv/crowdsec/lists/<liste>.json\fR.
+.TP
+.B status
+Checkmk-Local-Check \fBHavora CrowdSec\fR
+(\fI/usr/lib/check_mk_agent/local/havora-crowdsec\fR).
+.SH NOTZUGANG
+Sperrt eine Fehlentscheidung den Zugang, über die Konsole des Anbieters:
+.B cscli decisions delete \-\-all
+bzw.
+.B systemctl stop crowdsec-firewall-bouncer
+(entfernt die Tabellen).
+.SH DATEN DRITTER
+Spamhaus DROP und DROPv6: The Spamhaus Project, https://www.spamhaus.org/drop/
+(Nutzungsbedingungen https://www.spamhaus.org/drop/terms/).
+.SH SIEHE AUCH
+.BR havora (8),
+.BR cscli (1)

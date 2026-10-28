@@ -1,0 +1,19 @@
+havora-crowdsec (0.1.0) unstable; urgency=medium
+
+  * Grundstufe nach ADR 0023 (M1): Modul crowdsec für havora mit
+    config.yaml.local (LAPI 127.0.0.1:8180, SQLite mit WAL im Dataset
+    <pool>/hv/crowdsec, Journal statt Logdatei), Profilen mit
+    crowdsec.ban_duration, Erfassung von SSH über das Journal,
+    nftables-Bouncer mit eigenem Schlüssel, Härtung von Engine und Bouncer
+    per Drop-in, Start erst nach dem Entsperren.
+  * havora-crowdsec sync: Erfassung aus cscli setup entfernen, CAPI nur mit
+    crowdsec.capi, Maschine und Bouncer in der LAPI, Hub-Einträge der
+    Module, Allowlist havora (WireGuard, Peers, interne Netze, Tang,
+    Checkmk, Replikationsziel, crowdsec.allowlist).
+  * havora-crowdsec import: Blocklisten (values, csv, json, spamhaus) mit
+    Filter für reservierte Netze, zu große Präfixe und Allowlist; Wechsel
+    zwischen zwei Generationen ohne Lücke und ohne doppelte Decisions.
+    Mitgeliefert und an: Spamhaus DROP (IPv4, IPv6).
+  * havora-crowdsec status als Checkmk-Local-Check „Havora CrowdSec“.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 27 Oct 2026 21:00:00 +0100

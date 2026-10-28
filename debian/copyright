@@ -1,0 +1,37 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: havora-crowdsec
+Source: https://code.bashclub.org/freehold-office/freehold-crowdsec
+Comment: Daten Dritter. Das Paket enthält keine Blocklisten, nur ihre
+ Adressen (share/blocklists.json); havora-crowdsec import ruft sie auf dem
+ Server ab. Bedingungen der standardmäßig aktiven Listen:
+ .
+ Spamhaus DROP und DROPv6 (https://www.spamhaus.org/drop/):
+ Daten von The Spamhaus Project, kostenlos nutzbar unabhängig von Größe und
+ Art des Unternehmens, Namensnennung „The Spamhaus Project“ Pflicht, Abruf
+ höchstens einmal je Stunde; Nutzungsbedingungen
+ https://www.spamhaus.org/drop/terms/. Datum und Copyright-Zeile jedes
+ Abrufs bleiben im Stand der Liste erhalten (/srv/hv/crowdsec/lists).
+ .
+ Feodo Tracker (abuse.ch) und blocklist.de sind mitgeliefert, aber aus,
+ bis ihre Nutzung im Managed Service geklärt ist (ADR 0023).
+
+Files: *
+Copyright: 2026 Spille IT Solutions, Thorsten Spille
+License: AGPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as published
+ by the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+ .
+ You should have received a copy of the GNU Affero General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+Files: upstream/crowdsec-packagecloud.asc
+Copyright: CrowdSec SAS (Paketsignatur über packagecloud.io)
+License: other
+ Öffentlicher OpenPGP-Schlüssel der Paketquelle, nicht Teil des Pakets.

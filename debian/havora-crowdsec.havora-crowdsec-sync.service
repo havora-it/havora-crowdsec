@@ -1,0 +1,17 @@
+[Unit]
+Description=Havora Workspace: CrowdSec abgleichen (Allowlist, Bouncer, Hub)
+Documentation=man:havora-crowdsec(8)
+# Läuft auch, während die Engine nach der Paketinstallation noch neu startet
+After=havora-unlock.service crowdsec.service network-online.target
+Wants=network-online.target
+ConditionPathIsMountPoint=/srv/hv/crowdsec
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/havora-crowdsec sync
+# havora apply startet den Dienst bei Änderungen neu (try-reload-or-restart)
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

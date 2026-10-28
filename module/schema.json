@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "crowdsec": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "CrowdSec (Basismodul havora-crowdsec, ADR 0004 und 0023)",
+      "properties": {
+        "capi": {
+          "type": "boolean",
+          "default": false,
+          "description": "Central API von CrowdSec; überträgt Angreifer-IPs an CrowdSec und bezieht deren Community-Blockliste"
+        },
+        "console": {
+          "type": "boolean",
+          "default": false,
+          "description": "CrowdSec Console (app.crowdsec.net); setzt capi: true voraus. Die Anmeldung (cscli console enroll) ist noch Handarbeit"
+        },
+        "hub_auto_update": {
+          "type": "boolean",
+          "default": false,
+          "description": "Hub-Inhalte (Parser, Szenarien) täglich automatisch aktualisieren (crowdsec-hubupdate.timer). false: nur fehlende Einträge installiert havora-crowdsec sync, ungeprüfte Änderungen kommen nicht auf den Server"
+        },
+        "ban_duration": {
+          "$ref": "#/$defs/crowdsec_duration",
+          "default": "4h",
+          "description": "Sperrdauer lokaler Szenarien (profiles.yaml)"
+        },
+        "allowlist": {
+          "type": "array",
+          "uniqueItems": true,
+          "default": [],
+          "description": "Adressen und Netze, die nie gesperrt werden, zusätzlich zu WireGuard, den Peers, access.internal_networks, Tang, Checkmk und dem Replikationsziel; z. B. die feste IP des Büros",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9A-Fa-f.:]+(/[0-9]{1,3})?$"
+          }
+        },
+        "default_blocklists": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Mitgelieferte freie Listen (Lizenz und Namensnennung: README von havora-crowdsec)",
+          "properties": {
+            "spamhaus-drop": {
+              "type": "boolean",
+              "default": true,
+              "description": "Spamhaus DROP, IPv4 (The Spamhaus Project)"
+            },
+            "spamhaus-dropv6": {
+              "type": "boolean",
+              "default": true,
+              "description": "Spamhaus DROP, IPv6 (The Spamhaus Project)"
+            },
+            "feodo": {
+              "type": "boolean",
+              "default": false,
+              "description": "abuse.ch Feodo Tracker (Botnet-C2); aus, bis die Nutzungsbedingungen geklärt sind"
+            },
+            "blocklist-de": {
+              "type": "boolean",
+              "default": false,
+              "description": "blocklist.de (alle Angriffe der letzten 48 h); aus, bis eine Zustimmung zur kommerziellen Nutzung vorliegt"
+            }
+          }
+        },
+        "blocklists": {
+          "type": "array",
+          "description": "Eigene Listen zusätzlich zu den mitgelieferten",
+          "items": {
+            "$ref": "#/$defs/crowdsec_blocklist"
+          },
+          "default": []
+        }
+      },
+      "if": {
+        "properties": {
+          "console": {
+            "const": true
+          }
+        },
+        "required": [
+          "console"
+        ]
+      },
+      "then": {
+        "properties": {
+          "capi": {
+            "const": true
+          }
+        },
+        "required": [
+          "capi"
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "crowdsec_duration": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*[mh]$",
+      "description": "Zeitspanne in Minuten oder Stunden, z. B. 30m, 4h, 72h"
+    },
+    "crowdsec_blocklist": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "url"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/label"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^(https://|file:///)",
+          "description": "HTTPS oder eine lokale Datei (file:///…)"
+        },
+        "format": {
+          "enum": [
+            "values",
+            "csv",
+            "json",
+            "spamhaus"
+          ],
+          "default": "values",
+          "description": "values: eine Adresse bzw. ein Netz je Zeile (# und ; leiten Kommentare ein); csv und json wie cscli decisions import; spamhaus: JSON-Zeilen mit cidr"
+        },
+        "interval": {
+          "$ref": "#/$defs/crowdsec_duration",
+          "default": "1h",
+          "description": "Abstand der Abrufe"
+        },
+        "duration": {
+          "$ref": "#/$defs/crowdsec_duration",
+          "default": "4h",
+          "description": "Gültigkeit der importierten Decisions; mindestens 2 × interval, damit ein gescheiterter Abruf keine Lücke reißt und entfernte Einträge von selbst auslaufen"
+        },
+        "auth": {
+          "$ref": "#/$defs/secret_ref",
+          "description": "Bearer-Token, z. B. für die Community-Blockliste"
+        }
+      }
+    }
+  }
+}
