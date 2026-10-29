@@ -11,6 +11,8 @@ Comment: Daten Dritter. Das Paket enthält keine Blocklisten, nur ihre
  höchstens einmal je Stunde; Nutzungsbedingungen
  https://www.spamhaus.org/drop/terms/. Datum und Copyright-Zeile jedes
  Abrufs bleiben im Stand der Liste erhalten (/srv/hv/crowdsec/lists).
+ Der Name Spamhaus erscheint nicht in der Werbung für Havora; die Daten
+ werden nicht weitergegeben, jeder Server lädt die Listen selbst.
  .
  Feodo Tracker (abuse.ch) und blocklist.de sind mitgeliefert, aber aus,
  bis ihre Nutzung im Managed Service geklärt ist (ADR 0023).
@@ -30,6 +32,12 @@ License: AGPL-3.0-or-later
  .
  You should have received a copy of the GNU Affero General Public License
  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+Files: share/keyrings/havora-thirdparty.asc
+Copyright: 2024 bashclub (Thorsten Spille)
+License: other
+ Öffentlicher OpenPGP-Schlüssel des Paketspiegels (Pulp-Signierdienst
+ bashclub-apt), installiert nach /usr/share/keyrings.
 
 Files: upstream/crowdsec-packagecloud.asc
 Copyright: CrowdSec SAS (Paketsignatur über packagecloud.io)

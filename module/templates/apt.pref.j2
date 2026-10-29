@@ -1,0 +1,11 @@
+{%- set host = config.crowdsec.apt.uri.split("/")[2] -%}
+# Von havora verwaltet (Modul crowdsec, crowdsec.apt) – nicht von Hand ändern.
+# Aus dem Spiegel {{ host }} nur crowdsec und den Bouncer, auch wenn Debian
+# eine neuere Version hätte; alles andere von dort nie.
+Package: *
+Pin: origin "{{ host }}"
+Pin-Priority: -1
+
+Package: crowdsec crowdsec-firewall-bouncer-nftables
+Pin: origin "{{ host }}"
+Pin-Priority: 990

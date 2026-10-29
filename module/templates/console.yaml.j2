@@ -1,7 +1,7 @@
 # Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
-# Ohne crowdsec.capi bzw. crowdsec.console geht nichts nach außen.
+# Ohne crowdsec.central_api bzw. crowdsec.console geht nichts nach außen.
 share_manual_decisions: false
-share_custom: {{ 'true' if config.crowdsec.capi else 'false' }}
-share_tainted: {{ 'true' if config.crowdsec.capi else 'false' }}
+share_custom: {{ 'true' if config.crowdsec.central_api else 'false' }}
+share_tainted: {{ 'true' if config.crowdsec.central_api else 'false' }}
 share_context: false
 console_management: false

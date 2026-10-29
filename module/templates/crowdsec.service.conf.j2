@@ -5,6 +5,10 @@
 After=havora-unlock.service
 Requires=havora-unlock.service
 ConditionPathIsMountPoint=/srv/hv/crowdsec
+# Paket-Update: prerm stoppt crowdsec, Requires= des Bouncers stoppt ihn mit,
+# postinst startet nur crowdsec. Wants= holt den Bouncer mit jedem Start
+# zurück, sonst bliebe der Server bis zum nächsten apply ohne Sperren.
+Wants=crowdsec-firewall-bouncer.service
 
 # Läuft als root (journalctl aller Dienstnutzer), dafür gehärtet
 [Service]

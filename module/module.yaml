@@ -15,7 +15,16 @@ secrets:
   # die LAPI ein
   - {name: crowdsec_bouncer_key, type: token}
 files:
-  # Leer: CAPI aus (crowdsec.capi: false); config.yaml.local zeigt darauf
+  # Paketquelle für crowdsec und den Bouncer (Spiegel, ADR 0023); der
+  # Installer legt dieselbe Datei schon vor der ersten Installation an
+  - template: apt.sources.j2
+    dest: /etc/apt/sources.list.d/havora-thirdparty.sources
+  - template: apt.pref.j2
+    dest: /etc/apt/preferences.d/havora-thirdparty.pref
+  - template: apt.unattended.j2
+    dest: /etc/apt/apt.conf.d/51havora-thirdparty
+  # Leer: Central API aus (crowdsec.central_api: false); config.yaml.local
+  # zeigt darauf
   - template: online_api_credentials.yaml.j2
     dest: /etc/havora/crowdsec/online_api_credentials.yaml
     mode: "0600"
@@ -77,3 +86,5 @@ enable:
   - havora-crowdsec-sync.service
   - crowdsec-firewall-bouncer.service
   - havora-crowdsec-import.timer
+  # Hub-Updates (crowdsec.hub_update; aus: Drop-in mit ExecCondition)
+  - crowdsec-hubupdate.timer

@@ -3,7 +3,8 @@
 # das System: nur in einem Wegwerf-Container). Aufruf aus
 # tests/run-in-container.sh (podman) oder direkt im CI-Container.
 # $1: Quellverzeichnis (Standard: dieses Repo)
-# Braucht Netz: crowdsec und den Bouncer von packagecloud (upstream/), Hub.
+# Braucht Netz: crowdsec und den Bouncer aus dem Spiegel (Kanal testing,
+# upstream/apt-source.sh), Hub.
 set -eu
 src=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 apt-get update -qq
@@ -30,9 +31,11 @@ dpkg-divert --local --rename --add /usr/bin/systemctl >/dev/null
 printf '#!/bin/sh\nexit 0\n' > /usr/bin/systemctl
 chmod +x /usr/bin/systemctl
 
-# Paketquelle von CrowdSec mit geprüftem Schlüssel, CAPI per debconf aus
-sh upstream/apt-source.sh
+# Spiegel mit geprüftem Schlüssel, Central API per debconf aus; Kanal
+# testing: neue CrowdSec-Versionen fallen hier vor der Freigabe auf
+CROWDSEC_APT_URI=${CROWDSEC_APT_URI:-https://repo.bashclub.org/havora/thirdparty-testing} sh upstream/apt-source.sh
 apt-get update -qq
+apt-cache policy crowdsec | grep -q 'repo.bashclub.org/havora/thirdparty'
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-crowdsec_*.deb >/dev/null
 dpkg --compare-versions "$(dpkg-query -W -f '${Version}' crowdsec)" ge 1.8
 test -x /usr/sbin/havora-crowdsec

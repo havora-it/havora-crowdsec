@@ -6,20 +6,25 @@
       "additionalProperties": false,
       "description": "CrowdSec (Basismodul havora-crowdsec, ADR 0004 und 0023)",
       "properties": {
-        "capi": {
+        "central_api": {
           "type": "boolean",
           "default": false,
-          "description": "Central API von CrowdSec; überträgt Angreifer-IPs an CrowdSec und bezieht deren Community-Blockliste"
+          "description": "Central API von CrowdSec (Cloud-Dienst): überträgt Angreifer-IPs an CrowdSec und bezieht deren Community-Blockliste. Nur mit eigenem Konto des Kunden; die Anmeldung ist ausdrücklich Handarbeit (havora-crowdsec enroll), apply meldet nie selbst an"
         },
         "console": {
           "type": "boolean",
           "default": false,
-          "description": "CrowdSec Console (app.crowdsec.net); setzt capi: true voraus. Die Anmeldung (cscli console enroll) ist noch Handarbeit"
+          "description": "CrowdSec Console (app.crowdsec.net, Cloud-Dienst); setzt central_api: true voraus. Anmeldung von Hand: havora-crowdsec enroll --console <Schlüssel>"
         },
-        "hub_auto_update": {
+        "hub_update": {
+          "type": "boolean",
+          "default": true,
+          "description": "Hub-Inhalte (Community-Parser und -Szenarien) täglich aktualisieren: cscli hub update und hub upgrade über crowdsec-hubupdate.timer des Pakets, Engine neu laden nur bei Änderungen. false: nur fehlende Einträge installiert havora-crowdsec sync"
+        },
+        "version_check": {
           "type": "boolean",
           "default": false,
-          "description": "Hub-Inhalte (Parser, Szenarien) täglich automatisch aktualisieren (crowdsec-hubupdate.timer). false: nur fehlende Einträge installiert havora-crowdsec sync, ungeprüfte Änderungen kommen nicht auf den Server"
+          "description": "cscli fragt version.crowdsec.net nach der neuesten CrowdSec-Version (wählt danach den Hub-Zweig). false: fester Hub-Zweig master; neue CrowdSec-Versionen kommen über den Paketspiegel von Spille IT, angezeigt von apt und havora status"
         },
         "ban_duration": {
           "$ref": "#/$defs/crowdsec_duration",
@@ -70,6 +75,35 @@
             "$ref": "#/$defs/crowdsec_blocklist"
           },
           "default": []
+        },
+        "apt": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Paketquelle für crowdsec und crowdsec-firewall-bouncer-nftables: Spiegel von Spille IT (Pulp, ADR 0023), nur diese Pakete per Apt-Pinning, automatische Updates über unattended-upgrades",
+          "properties": {
+            "uri": {
+              "type": "string",
+              "pattern": "^https://[^/]+(/.*)?$",
+              "default": "https://repo.bashclub.org/havora/thirdparty-stable",
+              "description": "Adresse des Spiegels (später apt.havora-it.de); …/thirdparty-testing nur für Testserver"
+            },
+            "suite": {
+              "type": "string",
+              "pattern": "^[a-z0-9.~+-]+$",
+              "default": "default"
+            },
+            "components": {
+              "type": "string",
+              "pattern": "^[a-z0-9 -]+$",
+              "default": "all"
+            },
+            "signed_by": {
+              "type": "string",
+              "pattern": "^/",
+              "default": "/usr/share/keyrings/havora-thirdparty.asc",
+              "description": "Öffentlicher Schlüssel der Signatur (liefert havora-crowdsec mit)"
+            }
+          }
         }
       },
       "if": {
@@ -84,12 +118,12 @@
       },
       "then": {
         "properties": {
-          "capi": {
+          "central_api": {
             "const": true
           }
         },
         "required": [
-          "capi"
+          "central_api"
         ]
       }
     }

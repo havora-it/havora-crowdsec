@@ -1,3 +1,4 @@
+import argparse
 import json
 
 import pytest
@@ -65,21 +66,49 @@ def test_erfassung_aus_cscli_setup_entfernen(hc, tmp_path):
     assert not hc.sync_acquisition()
 
 
-def test_capi_aus_leert_zugangsdaten(hc, fake_run, tmp_path):
+def test_central_api_aus_leert_zugangsdaten(hc, fake_run, tmp_path):
     online = tmp_path / "etc/crowdsec/online_api_credentials.yaml"
     online.parent.mkdir(parents=True)
     online.write_text("url: https://api.crowdsec.net/\nlogin: x\npassword: y\n")
-    assert hc.sync_capi({"capi": False}) is False
+    assert hc.sync_central_api({"central_api": False}) is False
     assert online.read_text() == ""
     assert fake_run.calls == []
 
 
-def test_capi_an_meldet_an(hc, fake_run, tmp_path):
+def test_central_api_an_meldet_nie_selbst_an(hc, fake_run, tmp_path, capsys):
     online = tmp_path / "etc/crowdsec/online_api_credentials.yaml"
     online.parent.mkdir(parents=True)
     online.write_text("")
-    assert hc.sync_capi({"capi": True}) is True
+    assert hc.sync_central_api({"central_api": True}) is False
+    assert fake_run.calls == []
+    assert "havora-crowdsec enroll" in capsys.readouterr().out
+
+
+def settings(tmp_path, **values):
+    p = tmp_path / "etc/havora/crowdsec/havora.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"central_api": False, "console": False, **values}))
+
+
+def test_enroll_nur_mit_central_api(hc, fake_run, tmp_path):
+    settings(tmp_path)
+    with pytest.raises(hc.Error, match="central_api ist false"):
+        hc.cmd_enroll(argparse.Namespace(console=None, name=None))
+    assert fake_run.calls == []
+
+
+def test_enroll_console_nur_mit_console(hc, fake_run, tmp_path):
+    settings(tmp_path, central_api=True)
+    with pytest.raises(hc.Error, match="crowdsec.console"):
+        hc.cmd_enroll(argparse.Namespace(console="KEY", name=None))
+
+
+def test_enroll(hc, fake_run, tmp_path, monkeypatch):
+    settings(tmp_path, central_api=True, console=True)
+    monkeypatch.setattr(hc, "wait_lapi", lambda timeout=120: None)
+    assert hc.cmd_enroll(argparse.Namespace(console="KEY", name="kunde-1")) == 0
     assert fake_run.commands("cscli", "capi", "register")
+    assert fake_run.commands("cscli", "console", "enroll", "--name", "kunde-1", "KEY")
 
 
 def test_maschine(hc, fake_run, tmp_path):
