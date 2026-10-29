@@ -1,0 +1,7 @@
+{%- set host = config.crowdsec.apt.uri.split("/")[2] -%}
+// Von havora verwaltet (Modul crowdsec, crowdsec.apt) – nicht von Hand ändern.
+// Zusätzlich zu Debian und apt.bashclub.org (bashclub-updates): Updates von
+// crowdsec und dem Bouncer aus dem Spiegel automatisch installieren.
+Unattended-Upgrade::Origins-Pattern {
+	"site={{ host }},codename={{ config.crowdsec.apt.suite }}";
+};

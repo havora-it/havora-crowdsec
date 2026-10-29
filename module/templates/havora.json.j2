@@ -39,9 +39,11 @@
   {%- set ns.custom = ns.custom + [entry] -%}
 {%- endfor -%}
 {{ {
-  "capi": cs.capi,
+  "central_api": cs.central_api,
   "console": cs.console,
-  "hub_auto_update": cs.hub_auto_update,
+  "hub_update": cs.hub_update,
+  "version_check": cs.version_check,
+  "apt_uri": cs.apt.uri,
   "ban_duration": cs.ban_duration,
   "allowlist": {"networks": ns.networks, "hosts": ns.hosts},
   "default_blocklists": cs.default_blocklists,

@@ -16,12 +16,20 @@ api:
     profiles_path: /etc/havora/crowdsec/profiles.yaml
     console_path: /etc/havora/crowdsec/console.yaml
     online_client:
-{%- if config.crowdsec.capi %}
-      # crowdsec.capi: true – Anmeldung per havora-crowdsec sync
+{%- if config.crowdsec.central_api %}
+      # crowdsec.central_api: true – Anmeldung nur von Hand
+      # (havora-crowdsec enroll), bis dahin bleibt die Datei leer
       credentials_path: /etc/crowdsec/online_api_credentials.yaml
 {%- else %}
-      # crowdsec.capi: false – leere Datei, keine Verbindung zur Central API
+      # crowdsec.central_api: false – leere Datei, keine Verbindung zur
+      # Central API
       credentials_path: /etc/havora/crowdsec/online_api_credentials.yaml
+{%- endif %}
+{%- if not config.crowdsec.version_check %}
+cscli:
+  # crowdsec.version_check: false – fester Hub-Zweig, cscli fragt nicht
+  # version.crowdsec.net; neue Versionen kommen über den Paketspiegel
+  hub_branch: master
 {%- endif %}
 prometheus:
   # Für Checkmk (später), nur lokal

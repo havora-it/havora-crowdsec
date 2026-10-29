@@ -6,6 +6,9 @@ def prepare(hc, tmp_path, render, make_config, **crowdsec):
     settings = tmp_path / "etc/havora/crowdsec/havora.json"
     settings.parent.mkdir(parents=True)
     settings.write_text(render("havora.json.j2", make_config(crowdsec)))
+    source = tmp_path / "etc/apt/sources.list.d/havora-thirdparty.sources"
+    source.parent.mkdir(parents=True)
+    source.write_text(render("apt.sources.j2", make_config(crowdsec)))
 
 
 def state(tmp_path, name, **values):
@@ -53,3 +56,44 @@ def test_noch_kein_import_ist_kein_fehler(hc, fake_run, tmp_path, render, make_c
     prepare(hc, tmp_path, render, make_config)
     bouncer(fake_run, time.time())
     assert hc.status_line().startswith("0 ")
+
+
+POLICY = """crowdsec:
+  Installed: 1.8.1
+  Candidate: 1.8.2
+  Version table:
+     1.8.2 990
+        990 https://repo.bashclub.org/havora/thirdparty-stable default/all amd64 Packages
+ *** 1.8.1 990
+        100 /var/lib/dpkg/status
+crowdsec-firewall-bouncer-nftables:
+  Installed: 0.0.36
+  Candidate: 0.0.36
+"""
+
+
+def test_schalter_und_update_im_status(hc, fake_run, tmp_path, render, make_config):
+    prepare(hc, tmp_path, render, make_config)
+    bouncer(fake_run, time.time())
+    fake_run.respond(["env", "LC_ALL=C", "apt-cache", "policy"], POLICY)
+    line = hc.status_line()
+    assert line.startswith("0 ")
+    assert "Update bereit: crowdsec 1.8.1 → 1.8.2" in line
+    assert "bouncer" not in line.split("Update bereit:")[1].split(";")[0]
+    assert "Hub-Updates an, Versionsprüfung aus, Central API aus" in line
+
+
+def test_central_api_ohne_anmeldung_warnt(hc, fake_run, tmp_path, render, make_config):
+    prepare(hc, tmp_path, render, make_config, central_api=True)
+    bouncer(fake_run, time.time())
+    line = hc.status_line()
+    assert line.startswith("1 ") and "havora-crowdsec enroll" in line
+    assert "Central API nicht angemeldet" in line
+
+
+def test_paketquelle_fehlt_warnt(hc, fake_run, tmp_path, render, make_config):
+    prepare(hc, tmp_path, render, make_config)
+    (tmp_path / "etc/apt/sources.list.d/havora-thirdparty.sources").unlink()
+    bouncer(fake_run, time.time())
+    line = hc.status_line()
+    assert line.startswith("1 ") and "keine CrowdSec-Updates" in line

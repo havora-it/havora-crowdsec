@@ -1,0 +1,84 @@
+# Spiegel für crowdsec und crowdsec-firewall-bouncer-nftables (ADR 0023):
+# nachts packagecloud → Pulp-Kanal testing, bei neuer Version E2E-Prüfung
+# gegen testing, bei Erfolg testing → stable. Kundenserver beziehen stable
+# (crowdsec.apt.uri), unattended-upgrades installiert neue Versionen.
+#
+# Secrets (Orga freehold-office): PULP_URL, PULP_USER, PULP_PASSWORD,
+#   PULP_SIGNING_SERVICE; für die E2E-Prüfung E2E_SSH_KEY.
+# Variablen: E2E_HOST (Proxmox-Host, root), E2E_INPUT (Eingabe-Verzeichnis
+#   von freehold-vm/proxmox/run-s1.sh dort, mit den aktuellen Havora-Paketen).
+# Fehlt etwas, wird der Schritt mit Warnung übersprungen; ohne E2E gibt es
+# keine automatische Freigabe (von Hand: „Run workflow“ mit freigabe).
+name: Spiegel
+on:
+  schedule:
+    - cron: "40 2 * * *"
+  workflow_dispatch:
+    inputs:
+      freigabe:
+        description: "testing → stable ohne E2E (nach Prüfung von Hand)"
+        type: boolean
+        default: false
+      e2e:
+        description: "E2E auch ohne neue Version"
+        type: boolean
+        default: false
+
+jobs:
+  spiegel:
+    runs-on: debian-13
+    steps:
+      - name: Werkzeuge
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends \
+            python3 ca-certificates git openssh-client >/dev/null
+      - uses: actions/checkout@v4
+      - name: Zugang zu Pulp
+        id: zugang
+        env:
+          PULP_URL: ${{ secrets.PULP_URL }}
+          PULP_USER: ${{ secrets.PULP_USER }}
+          PULP_PASSWORD: ${{ secrets.PULP_PASSWORD }}
+          PULP_SIGNING_SERVICE: ${{ secrets.PULP_SIGNING_SERVICE }}
+        run: |
+          missing=""
+          for v in PULP_URL PULP_USER PULP_PASSWORD PULP_SIGNING_SERVICE; do
+            eval "test -n \"\${$v}\"" || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::Spiegel übersprungen, Secrets fehlen:$missing (mirror/README.md)"
+            echo "ok=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >>"$GITHUB_OUTPUT"
+          fi
+      - name: packagecloud → testing
+        id: sync
+        if: steps.zugang.outputs.ok == 'true'
+        env:
+          PULP_URL: ${{ secrets.PULP_URL }}
+          PULP_USER: ${{ secrets.PULP_USER }}
+          PULP_PASSWORD: ${{ secrets.PULP_PASSWORD }}
+          PULP_SIGNING_SERVICE: ${{ secrets.PULP_SIGNING_SERVICE }}
+        run: python3 mirror/havora-mirror sync
+      - name: E2E gegen testing
+        id: e2e
+        if: steps.sync.outcome == 'success' && (steps.sync.outputs.changed == 'true' || inputs.e2e)
+        env:
+          E2E_SSH_KEY: ${{ secrets.E2E_SSH_KEY }}
+          E2E_HOST: ${{ vars.E2E_HOST }}
+          E2E_INPUT: ${{ vars.E2E_INPUT }}
+        run: sh mirror/e2e.sh
+      - name: testing → stable
+        if: >-
+          steps.sync.outcome == 'success' &&
+          (steps.e2e.outputs.ok == 'true' || inputs.freigabe)
+        env:
+          PULP_URL: ${{ secrets.PULP_URL }}
+          PULP_USER: ${{ secrets.PULP_USER }}
+          PULP_PASSWORD: ${{ secrets.PULP_PASSWORD }}
+          PULP_SIGNING_SERVICE: ${{ secrets.PULP_SIGNING_SERVICE }}
+        run: python3 mirror/havora-mirror promote
+      - name: Ohne Freigabe
+        if: steps.sync.outputs.changed == 'true' && steps.e2e.outputs.ok != 'true' && !inputs.freigabe
+        run: echo "::warning::Neue Version in testing (${{ steps.sync.outputs.testing }}), stable bleibt (${{ steps.sync.outputs.stable }}) – E2E nicht gelaufen oder gescheitert"

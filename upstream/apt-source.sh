@@ -1,19 +1,23 @@
 #!/bin/sh
-# Paketquelle für crowdsec und crowdsec-firewall-bouncer-nftables, bis
-# Pulp sie nach apt.havora-it.de spiegelt (ADR 0023, Option A3), und
-# debconf-Vorbelegung: CAPI aus, bevor das Paket konfiguriert wird.
-# Für Tests (tests/ci.sh, freehold-vm), als root. Später ändert sich nur
-# CROWDSEC_APT bzw. der Schlüssel, nicht die Aufrufer.
+# Paketquelle für crowdsec und crowdsec-firewall-bouncer-nftables vor der
+# ersten Installation (Installer, Tests), als root: Spiegel von Spille IT
+# (Pulp, ADR 0023) mit Schlüssel, Pinning und unattended-upgrades – dieselben
+# Dateien, die havora apply später aus der Antwortdatei schreibt
+# (module/templates/apt.*.j2, crowdsec.apt) – und die debconf-Vorbelegung:
+# Central API aus, bevor das Paket konfiguriert wird.
 #
 # Aufruf: apt-source.sh [schlüsseldatei]
-#   Standard: crowdsec-packagecloud.asc neben diesem Skript
-#   CROWDSEC_APT: Quelle (Standard: packagecloud, Distribution any)
+#   Standard: share/keyrings/havora-thirdparty.asc dieses Repos
+#   CROWDSEC_APT_URI: Spiegel (Standard: …/havora/thirdparty-stable;
+#     Testserver: …/havora/thirdparty-testing)
 set -eu
-key=${1:-$(dirname "$0")/crowdsec-packagecloud.asc}
-source=${CROWDSEC_APT:-https://packagecloud.io/crowdsec/crowdsec/any any main}
-# Fingerabdruck des Signaturschlüssels von packagecloud für crowdsec/crowdsec
-# (rsa4096, 2021-06-09), gegen keyserver.ubuntu.com geprüft am 2026-10-27
-fingerprint=6A89E3C2303A901A889971D3376ED5326E93CD0C
+here=$(dirname "$0")
+key=${1:-$here/../share/keyrings/havora-thirdparty.asc}
+uri=${CROWDSEC_APT_URI:-https://repo.bashclub.org/havora/thirdparty-stable}
+host=$(echo "$uri" | cut -d/ -f3)
+# Signaturschlüssel des Spiegels (Pulp-Signierdienst bashclub-apt, bis
+# apt.havora-it.de einen eigenen hat, ADR 0019)
+fingerprint=5626758A9F0CF7DC27AD2ADFA18CB1DF03D84EF3
 
 if command -v gpg >/dev/null 2>&1; then
 	actual=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
@@ -22,20 +26,48 @@ if command -v gpg >/dev/null 2>&1; then
 		exit 1
 	fi
 fi
-install -d /etc/apt/keyrings
-install -m 0644 "$key" /etc/apt/keyrings/crowdsec-packagecloud.asc
-echo "deb [signed-by=/etc/apt/keyrings/crowdsec-packagecloud.asc] $source" >/etc/apt/sources.list.d/crowdsec.list
-# Nur crowdsec und den Bouncer aus dieser Quelle, alles andere aus Debian
-cat >/etc/apt/preferences.d/crowdsec.pref <<P
+# Gleicher Pfad wie im Paket havora-crowdsec (dpkg übernimmt die Datei)
+install -D -m 0644 "$key" /usr/share/keyrings/havora-thirdparty.asc
+rm -f /etc/apt/sources.list.d/crowdsec.list /etc/apt/preferences.d/crowdsec.pref
+cat >/etc/apt/sources.list.d/havora-thirdparty.sources <<S
+# Von havora verwaltet (Modul crowdsec, crowdsec.apt) – nicht von Hand ändern.
+# crowdsec und crowdsec-firewall-bouncer-nftables aus dem Spiegel von
+# Spille IT (Pulp, ADR 0023); nur diese Pakete (havora-thirdparty.pref),
+# Updates über unattended-upgrades (51havora-thirdparty).
+Types: deb
+URIs: $uri
+Suites: default
+Components: all
+Signed-By: /usr/share/keyrings/havora-thirdparty.asc
+S
+cat >/etc/apt/preferences.d/havora-thirdparty.pref <<P
+# Von havora verwaltet (Modul crowdsec, crowdsec.apt) – nicht von Hand ändern.
+# Aus dem Spiegel $host nur crowdsec und den Bouncer, auch wenn Debian
+# eine neuere Version hätte; alles andere von dort nie.
 Package: *
-Pin: origin packagecloud.io
-Pin-Priority: 100
+Pin: origin "$host"
+Pin-Priority: -1
 
 Package: crowdsec crowdsec-firewall-bouncer-nftables
-Pin: origin packagecloud.io
-Pin-Priority: 500
+Pin: origin "$host"
+Pin-Priority: 990
 P
+cat >/etc/apt/apt.conf.d/51havora-thirdparty <<U
+// Von havora verwaltet (Modul crowdsec, crowdsec.apt) – nicht von Hand ändern.
+// Zusätzlich zu Debian und apt.bashclub.org (bashclub-updates): Updates von
+// crowdsec und dem Bouncer aus dem Spiegel automatisch installieren.
+Unattended-Upgrade::Origins-Pattern {
+	"site=$host,codename=default";
+};
+U
+# Fester Hub-Zweig schon für das postinst der ersten Installation
+# (crowdsec.version_check: false): sonst fragt cscli version.crowdsec.net,
+# bevor havora apply config.yaml.local schreibt (gleicher Inhalt dort)
+if [ ! -e /etc/crowdsec/config.yaml.local ]; then
+	install -d /etc/crowdsec
+	printf 'cscli:\n  hub_branch: master\n' >/etc/crowdsec/config.yaml.local
+fi
 # Ohne Vorbelegung meldet das postinst die Maschine sofort bei der Central
 # API an (Vorgabe crowdsec/capi=true)
 printf '%s\n' "crowdsec crowdsec/lapi boolean true" "crowdsec crowdsec/capi boolean false" | debconf-set-selections
-echo "CrowdSec-Paketquelle: $source"
+echo "CrowdSec-Paketquelle: $uri"

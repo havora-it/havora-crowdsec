@@ -1,11 +1,16 @@
 # Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
-{% if config.crowdsec.hub_auto_update -%}
-# crowdsec.hub_auto_update: true – Hub-Inhalte täglich aktualisieren
-# (crowdsec-hubupdate.timer des Pakets)
+{% if config.crowdsec.hub_update -%}
+# crowdsec.hub_update: true – Hub-Inhalte (Community-Parser und -Szenarien)
+# täglich über crowdsec-hubupdate.timer des Pakets: cscli hub update und
+# hub upgrade, Engine neu laden nur bei Änderungen. Erst mit entsperrten
+# Daten (die Engine läuft vorher nicht).
+[Unit]
+ConditionPathIsMountPoint=/srv/hv/crowdsec
 {%- else -%}
-# crowdsec.hub_auto_update: false – Hub-Inhalte nur über havora-crowdsec sync
-# (fehlende Einträge), keine ungeprüften Änderungen. Der Timer des Pakets
-# bleibt, der Dienst wird übersprungen (ExecCondition, kein Fehler).
+# crowdsec.hub_update: false – Hub-Inhalte nur über havora-crowdsec sync
+# (fehlende Einträge). Der Timer des Pakets bleibt, der Dienst wird
+# übersprungen (ExecCondition, kein Fehler). Ein Update des Pakets crowdsec
+# aktualisiert den Hub trotzdem (postinst des Pakets).
 [Service]
 ExecCondition=/bin/false
 {%- endif %}

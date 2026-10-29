@@ -1,0 +1,9 @@
+# Von havora verwaltet (Modul crowdsec, crowdsec.apt) – nicht von Hand ändern.
+# crowdsec und crowdsec-firewall-bouncer-nftables aus dem Spiegel von
+# Spille IT (Pulp, ADR 0023); nur diese Pakete (havora-thirdparty.pref),
+# Updates über unattended-upgrades (51havora-thirdparty).
+Types: deb
+URIs: {{ config.crowdsec.apt.uri }}
+Suites: {{ config.crowdsec.apt.suite }}
+Components: {{ config.crowdsec.apt.components }}
+Signed-By: {{ config.crowdsec.apt.signed_by }}

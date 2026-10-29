@@ -30,7 +30,8 @@ def test_module_yaml(fragment):
 def test_schema_beispiele(fragment):
     validator = jsonschema.Draft202012Validator(fragment)
     jsonschema.Draft202012Validator.check_schema(fragment)
-    good = {"crowdsec": {"capi": False, "allowlist": ["198.51.100.20", "2001:db8::/48"],
+    good = {"crowdsec": {"central_api": False, "hub_update": True, "version_check": False,
+                         "apt": {"uri": "https://apt.havora-it.de/thirdparty", "suite": "trixie"}, "allowlist": ["198.51.100.20", "2001:db8::/48"],
                          "default_blocklists": {"spamhaus-drop": True, "feodo": False},
                          "blocklists": [{"name": "kunde-extra", "url": "https://example.org/bad.txt",
                                          "format": "spamhaus", "interval": "1h", "duration": "4h",
@@ -41,7 +42,11 @@ def test_schema_beispiele(fragment):
 
 @pytest.mark.parametrize("crowdsec", [
     {"console": True},
-    {"console": True, "capi": False},
+    {"console": True, "central_api": False},
+    {"capi": False},
+    {"hub_auto_update": True},
+    {"apt": {"uri": "http://repo.example.org/x"}},
+    {"apt": {"signed_by": "keyring.asc"}},
     {"blocklists": [{"name": "x", "url": "http://example.org/x"}]},
     {"blocklists": [{"name": "X", "url": "https://example.org/x"}]},
     {"blocklists": [{"name": "x", "url": "https://example.org/x", "interval": "1d"}]},
@@ -53,7 +58,7 @@ def test_schema_ungueltig(fragment, crowdsec):
     assert list(jsonschema.Draft202012Validator(fragment).iter_errors({"crowdsec": crowdsec}))
 
 
-def test_config_capi_aus(render, make_config):
+def test_config_central_api_aus(render, make_config):
     text = render("config.yaml.local.j2", make_config())
     data = yaml.safe_load(text)
     assert data["api"]["server"]["listen_uri"] == "127.0.0.1:8180"
@@ -65,9 +70,56 @@ def test_config_capi_aus(render, make_config):
     assert not any(console.values())
 
 
-def test_config_capi_an(render, make_config):
-    data = yaml.safe_load(render("config.yaml.local.j2", make_config({"capi": True})))
+def test_config_central_api_an(render, make_config):
+    data = yaml.safe_load(render("config.yaml.local.j2", make_config({"central_api": True})))
     assert data["api"]["server"]["online_client"]["credentials_path"] == "/etc/crowdsec/online_api_credentials.yaml"
+
+
+def test_versionspruefung(render, make_config):
+    # Vorgabe aus: fester Hub-Zweig, cscli fragt version.crowdsec.net nicht
+    data = yaml.safe_load(render("config.yaml.local.j2", make_config()))
+    assert data["cscli"] == {"hub_branch": "master"}
+    data = yaml.safe_load(render("config.yaml.local.j2", make_config({"version_check": True})))
+    assert "cscli" not in data
+
+
+def test_paketquelle(render, make_config):
+    sources = render("apt.sources.j2", make_config())
+    fields = dict(line.split(": ", 1) for line in sources.splitlines() if line and not line.startswith("#"))
+    assert fields == {"Types": "deb", "URIs": "https://repo.bashclub.org/havora/thirdparty-stable",
+                      "Suites": "default", "Components": "all",
+                      "Signed-By": "/usr/share/keyrings/havora-thirdparty.asc"}
+    assert (ROOT / "share/keyrings/havora-thirdparty.asc").is_file()
+    pref = render("apt.pref.j2", make_config())
+    blocks = [dict(line.split(": ", 1) for line in b.splitlines() if not line.startswith("#"))
+              for b in pref.strip().split("\n\n")]
+    assert blocks == [{"Package": "*", "Pin": 'origin "repo.bashclub.org"', "Pin-Priority": "-1"},
+                      {"Package": "crowdsec crowdsec-firewall-bouncer-nftables",
+                       "Pin": 'origin "repo.bashclub.org"', "Pin-Priority": "990"}]
+    uu = render("apt.unattended.j2", make_config())
+    assert '"site=repo.bashclub.org,codename=default";' in uu
+
+
+def test_paketquelle_umstellbar(render, make_config):
+    config = make_config({"apt": {"uri": "https://apt.havora-it.de/thirdparty", "suite": "trixie"}})
+    assert "URIs: https://apt.havora-it.de/thirdparty\nSuites: trixie\n" in render("apt.sources.j2", config)
+    assert 'Pin: origin "apt.havora-it.de"' in render("apt.pref.j2", config)
+    assert '"site=apt.havora-it.de,codename=trixie";' in render("apt.unattended.j2", config)
+
+
+def test_bootstrap_wie_vorlagen(render, make_config, tmp_path):
+    """upstream/apt-source.sh schreibt vor der ersten Installation dieselben
+    Dateien wie apply (sonst meldete apply -n danach Änderungen)."""
+    script = (ROOT / "upstream/apt-source.sh").read_text()
+    for template, dest in (("apt.sources.j2", "/etc/apt/sources.list.d/havora-thirdparty.sources"),
+                           ("apt.pref.j2", "/etc/apt/preferences.d/havora-thirdparty.pref"),
+                           ("apt.unattended.j2", "/etc/apt/apt.conf.d/51havora-thirdparty")):
+        body = script.split(f">{dest} <<", 1)[1]
+        marker, body = body.split("\n", 1)
+        body = body.split(f"\n{marker}\n", 1)[0] + "\n"
+        body = body.replace("$uri", "https://repo.bashclub.org/havora/thirdparty-stable")
+        body = body.replace("$host", "repo.bashclub.org")
+        assert body == render(template, make_config()), template
 
 
 def test_profile_sperrdauer(render, make_config):
@@ -99,6 +151,8 @@ def test_dropins(render, make_config):
     engine = unit(render("crowdsec.service.conf.j2", make_config()))
     assert engine["Unit"]["Requires"] == "havora-unlock.service"
     assert engine["Unit"]["ConditionPathIsMountPoint"] == "/srv/hv/crowdsec"
+    # nach einem Paket-Update (stop/start der Engine) läuft der Bouncer wieder
+    assert engine["Unit"]["Wants"] == "crowdsec-firewall-bouncer.service"
     assert engine["Service"]["MemoryMax"] == "384M" and engine["Service"]["ProtectSystem"] == "strict"
     bouncer = unit(render("bouncer.service.conf.j2", make_config()))
     assert bouncer["Service"]["CapabilityBoundingSet"] == "CAP_NET_ADMIN"
@@ -107,17 +161,22 @@ def test_dropins(render, make_config):
 
 
 def test_hub_update(render, make_config):
-    off = unit(render("hubupdate.service.conf.j2", make_config()))
-    assert off["Service"]["ExecCondition"] == "/bin/false"
-    on = unit(render("hubupdate.service.conf.j2", make_config({"hub_auto_update": True})))
+    # Vorgabe an: Timer des Pakets, nur mit entsperrten Daten
+    on = unit(render("hubupdate.service.conf.j2", make_config()))
     assert not on.has_section("Service")
+    assert on["Unit"]["ConditionPathIsMountPoint"] == "/srv/hv/crowdsec"
+    off = unit(render("hubupdate.service.conf.j2", make_config({"hub_update": False})))
+    assert off["Service"]["ExecCondition"] == "/bin/false"
+    assert "crowdsec-hubupdate.timer" in meta()["enable"]
 
 
 def test_einstellungen(render, make_config):
     config = make_config({"allowlist": ["198.51.100.20"], "blocklists": [
         {"name": "kunde", "url": "https://example.org/x", "auth": "secret:kunde_token"}]})
     data = json.loads(render("havora.json.j2", config, {"kunde_token": "TOKEN"}))
-    assert data["capi"] is False and data["hub_auto_update"] is False and data["ban_duration"] == "4h"
+    assert data["central_api"] is False and data["console"] is False and data["ban_duration"] == "4h"
+    assert data["hub_update"] is True and data["version_check"] is False
+    assert data["apt_uri"] == "https://repo.bashclub.org/havora/thirdparty-stable"
     assert data["default_blocklists"] == {"spamhaus-drop": True, "spamhaus-dropv6": True,
                                           "feodo": False, "blocklist-de": False}
     assert data["blocklists"] == [{"name": "kunde", "url": "https://example.org/x", "format": "values",

@@ -2,9 +2,12 @@
 """havora-crowdsec: CrowdSec auf Havora-Servern (ADR 0023).
 
   sync     Abgleich mit /etc/havora/crowdsec/havora.json: Erfassung aus der
-           Paketinstallation entfernen, CAPI prüfen, Maschine und Bouncer in
-           der LAPI, Hub-Einträge der Module, Allowlist "havora"
+           Paketinstallation entfernen, Central API prüfen (meldet nie an),
+           Maschine und Bouncer in der LAPI, Hub-Einträge der Module,
+           Allowlist "havora"
   import   Blocklisten abrufen, filtern und als Decisions eintragen
+  enroll   von Hand: Anmeldung an der Central API (crowdsec.central_api:
+           true), mit --console zusätzlich an der Console
   status   Checkmk-Local-Check "Havora CrowdSec"
 
 Nur Standardbibliothek. Pfade lassen sich für Tests mit HAVORA_CROWDSEC_ROOT
@@ -31,7 +34,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ROOT = Path(os.environ.get("HAVORA_CROWDSEC_ROOT", "/"))
 CSCLI = os.environ.get("HAVORA_CROWDSEC_CSCLI", "cscli")
 SYSTEMCTL = os.environ.get("HAVORA_CROWDSEC_SYSTEMCTL", "systemctl")
@@ -46,6 +49,8 @@ MAX_BYTES = 32 << 20              # Größenlimit je Liste
 TIMEOUT = 60                      # Sekunden je Abruf
 RETRY = 3600                      # nach einem Fehler frühestens wieder (bzw. interval)
 HUB_TYPES = ("collections", "parsers", "scenarios", "postoverflows", "contexts")
+PACKAGES = ("crowdsec", "crowdsec-firewall-bouncer-nftables")
+APT_SOURCE = "/etc/apt/sources.list.d/havora-thirdparty.sources"
 
 # Nie importieren: Die Bouncer-Kette liegt vor "iifname lo accept" von inet
 # host; ein Eintrag wie 127.0.0.0/8 oder 10.0.0.0/8 sperrte Loopback,
@@ -550,24 +555,27 @@ def sync_acquisition():
     return bool(removed)
 
 
-def sync_capi(settings):
-    """Gibt True zurück, wenn die Engine neu starten muss."""
+def central_api_enrolled():
     online = path(ONLINE_CREDENTIALS)
-    filled = online.is_file() and online.read_text().strip() != ""
-    if not settings["capi"]:
-        if filled:
-            # Paket ohne debconf-Vorbelegung installiert: angemeldet, aber
-            # config.yaml.local zeigt auf die leere Datei von havora
-            online.write_text("")
-            warn("CAPI-Zugangsdaten aus der Paketinstallation entfernt (crowdsec.capi: false); "
+    return online.is_file() and online.read_text().strip() != ""
+
+
+def sync_central_api(settings):
+    """Central API (Cloud-Dienst): nie automatisch anmelden.
+
+    crowdsec.central_api: false – Zugangsdaten aus einer Paketinstallation
+    ohne debconf-Vorbelegung leeren (config.yaml.local zeigt ohnehin auf die
+    leere Datei von havora). true – nur melden, ob angemeldet; anmelden geht
+    ausschließlich mit havora-crowdsec enroll.
+    """
+    if not settings["central_api"]:
+        if central_api_enrolled():
+            path(ONLINE_CREDENTIALS).write_text("")
+            warn("CAPI-Zugangsdaten aus der Paketinstallation entfernt (crowdsec.central_api: false); "
                  "debconf crowdsec/capi=false vor der Installation setzen")
         return False
-    if not filled:
-        cscli("capi", "register")
-        log("CAPI angemeldet (crowdsec.capi: true)")
-        return True
-    if settings.get("console"):
-        log("crowdsec.console: true – Anmeldung an der Console mit cscli console enroll <Schlüssel>")
+    if not central_api_enrolled():
+        log("crowdsec.central_api: true, aber nicht angemeldet – von Hand: havora-crowdsec enroll")
     return False
 
 
@@ -674,7 +682,7 @@ def cmd_sync(args):
     settings, catalog = load_json(SETTINGS), load_json(CATALOG)
     _, list_errors = active_lists(settings, catalog)
     reload = sync_acquisition()
-    restart = sync_capi(settings)
+    restart = sync_central_api(settings)
     restart |= sync_machine()
     sync_bouncer()
     reload |= sync_hub()
@@ -696,6 +704,32 @@ def _age(seconds_):
     if seconds_ < 172800:
         return f"{seconds_ / 3600:.1f} h"
     return f"{seconds_ / 86400:.1f} d"
+
+
+def package_updates():
+    """Installiert → Kandidat je Paket (apt-cache policy), nur bei Unterschied."""
+    # Ausgabe ist übersetzt (Installiert/Installationskandidat): C erzwingen
+    out = run(["env", "LC_ALL=C", "apt-cache", "policy", *PACKAGES], check=False).stdout or ""
+    updates, name, installed = [], None, None
+    for line in out.splitlines():
+        if not line.startswith(" ") and line.endswith(":"):
+            name, installed = line[:-1], None
+        elif line.strip().startswith("Installed:"):
+            installed = line.split(":", 1)[1].strip()
+        elif line.strip().startswith("Candidate:") and name:
+            candidate = line.split(":", 1)[1].strip()
+            if installed and installed != "(none)" and candidate not in (installed, "(none)"):
+                updates.append(f"{name} {installed} → {candidate}")
+    return updates
+
+
+def settings_note(settings):
+    capi = "aus"
+    if settings.get("central_api"):
+        capi = "angemeldet" if central_api_enrolled() else "nicht angemeldet"
+    return (f"Hub-Updates {'an' if settings.get('hub_update') else 'aus'}, "
+            f"Versionsprüfung {'an' if settings.get('version_check') else 'aus'}, "
+            f"Central API {capi}")
 
 
 def status_line(now=None):
@@ -724,6 +758,7 @@ def status_line(now=None):
         problems.append(str(e))
         crit = True
     total = 0
+    settings = {}
     try:
         settings, catalog = load_json(SETTINGS), load_json(CATALOG)
         lists, errors = active_lists(settings, catalog)
@@ -731,6 +766,11 @@ def status_line(now=None):
     except Error as e:
         lists = []
         problems.append(str(e))
+    if settings.get("central_api") and not central_api_enrolled():
+        problems.append("Central API eingeschaltet, nicht angemeldet (havora-crowdsec enroll)")
+    if not path(APT_SOURCE).is_file():
+        problems.append(f"Paketquelle {APT_SOURCE} fehlt, keine CrowdSec-Updates")
+    updates = package_updates()
     for spec in lists:
         state = list_state(spec["name"])
         total += state.get("count", 0) if state.get("success") else 0
@@ -754,10 +794,36 @@ def status_line(now=None):
     text = "; ".join(problems) if problems else "Engine, LAPI und Bouncer aktiv"
     if notes:
         text += "; Listen: " + ", ".join(notes)
+    if updates:
+        text += "; Update bereit: " + ", ".join(updates)
+    if settings:
+        text += "; " + settings_note(settings)
     if attributions:
         text += "; Daten: " + "; ".join(attributions)
     state = 2 if crit else (1 if problems else 0)
     return f"{state} {name} list_entries={total} {text}"
+
+
+def cmd_enroll(args):
+    """Ausdrücklich von Hand: Cloud-Dienste von CrowdSec mit dem Konto des Kunden."""
+    settings = load_json(SETTINGS)
+    if not settings.get("central_api"):
+        raise Error("crowdsec.central_api ist false; erst in der Antwortdatei einschalten, havora apply")
+    if args.console and not settings.get("console"):
+        raise Error("--console verlangt crowdsec.console: true in der Antwortdatei")
+    if central_api_enrolled():
+        log("Central API: bereits angemeldet")
+    else:
+        cscli("capi", "register")
+        log("Central API angemeldet")
+        systemctl("restart", "crowdsec.service")
+        wait_lapi()
+    if args.console:
+        extra = ["--name", args.name] if args.name else []
+        cscli("console", "enroll", *extra, args.console)
+        log("Console: Anmeldung gesendet, in app.crowdsec.net bestätigen")
+        systemctl("restart", "crowdsec.service")
+    return 0
 
 
 def cmd_status(args):
@@ -773,13 +839,17 @@ def main(argv=None):
     p = sub.add_parser("import", help="Blocklisten importieren (ohne Namen: alle fälligen)")
     p.add_argument("names", nargs="*", help="nur diese Listen, auch wenn nicht fällig")
     p.add_argument("--force", action="store_true", help="alle aktiven Listen, auch wenn nicht fällig")
+    p = sub.add_parser("enroll", help="von Hand: an der Central API (und Console) anmelden")
+    p.add_argument("--console", metavar="SCHLÜSSEL", help="zusätzlich an der Console (Anmeldeschlüssel)")
+    p.add_argument("--name", help="Name der Maschine in der Console")
     sub.add_parser("status", help="Checkmk-Local-Check")
     args = parser.parse_args(argv)
     if os.geteuid() != 0 and "HAVORA_CROWDSEC_ROOT" not in os.environ:
         print("havora-crowdsec braucht root", file=sys.stderr)
         return 2
     try:
-        return {"sync": cmd_sync, "import": cmd_import, "status": cmd_status}[args.command](args)
+        return {"sync": cmd_sync, "import": cmd_import, "enroll": cmd_enroll,
+                "status": cmd_status}[args.command](args)
     except Error as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
