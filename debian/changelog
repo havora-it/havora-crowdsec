@@ -1,3 +1,32 @@
+havora-crowdsec (0.2.0) unstable; urgency=medium
+
+  * Paketquelle: crowdsec und crowdsec-firewall-bouncer-nftables aus dem
+    Spiegel von Spille IT (Pulp, Kanäle thirdparty-testing und
+    thirdparty-stable, signiert), umstellbar mit crowdsec.apt (später
+    apt.havora-it.de). havora apply schreibt die Quelle (deb822, Signed-By),
+    Apt-Pinning nur für die beiden Pakete und die Freigabe für
+    unattended-upgrades; der Schlüssel liegt in
+    /usr/share/keyrings/havora-thirdparty.asc.
+  * Schalter in der Antwortdatei (ersetzen capi und hub_auto_update):
+    crowdsec.central_api (Vorgabe false; Anmeldung nur von Hand mit
+    havora-crowdsec enroll, auch für die Console), crowdsec.hub_update
+    (Vorgabe true, crowdsec-hubupdate.timer des Pakets),
+    crowdsec.version_check (Vorgabe false, fester Hub-Zweig master).
+  * havora-crowdsec status zeigt die Schalter und ein bereitstehendes
+    Update von crowdsec bzw. dem Bouncer; WARN ohne Paketquelle oder mit
+    eingeschalteter, aber nicht angemeldeter Central API.
+  * mirror/: havora-mirror (packagecloud → Pulp, testing → stable) und der
+    nächtliche Workflow Spiegel mit E2E-Prüfung vor der Freigabe.
+  * Drop-in der Engine: Wants=crowdsec-firewall-bouncer.service. Beim
+    Paket-Update stoppt prerm crowdsec und über Requires= den Bouncer,
+    postinst startet nur crowdsec; ohne Wants= blieb der Server bis zum
+    nächsten apply ohne Sperren (VM-Test 1.8.1 → 1.8.2).
+  * upstream/apt-source.sh richtet vor der ersten Installation denselben
+    Spiegel ein statt packagecloud und legt den festen Hub-Zweig schon für
+    das postinst der ersten Installation an (keine Versionsabfrage).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Thu, 29 Oct 2026 16:00:00 +0100
+
 havora-crowdsec (0.1.0) unstable; urgency=medium
 
   * Grundstufe nach ADR 0023 (M1): Modul crowdsec für havora mit

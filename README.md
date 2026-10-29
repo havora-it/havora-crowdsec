@@ -4,11 +4,32 @@ Repo `freehold-crowdsec` (interner Codename, siehe `freehold-docs/architektur/re
 
 CrowdSec-Grundstufe von Havora Workspace nach ADR 0004 und ADR 0023 (Meilenstein M1): Engine und Local API nativ, nftables-Bouncer mit eigenen Tabellen, Allowlist gegen Aussperren, freie Blocklisten. Basismodul `crowdsec` für `havora`.
 
-Stand 0.1.0. Noch offen bzw. folgt:
-- **Paketquelle:** `crowdsec` und `crowdsec-firewall-bouncer-nftables` kommen bis zum Spiegel (Pulp → `apt.havora-it.de`, ADR 0023 Option A3) direkt von packagecloud (`upstream/apt-source.sh`, nur Tests).
-- **debconf-Vorbelegung** `crowdsec/capi=false` gehört in den Installer (`havora-iso`) bzw. vor die erste Installation; bis dahin setzt sie der Test selbst. Ohne sie meldet das postinst des Upstream-Pakets die Maschine sofort bei der Central API an. `havora-crowdsec sync` leert die Zugangsdaten danach und warnt; genutzt werden sie ohnehin nicht (`config.yaml.local`).
+Stand 0.2.0. Noch offen bzw. folgt:
+- **debconf-Vorbelegung** `crowdsec/capi=false` und die Paketquelle gehören in den Installer (`havora-iso`) bzw. vor die erste Installation (`upstream/apt-source.sh` zeigt, was nötig ist). Ohne Vorbelegung meldet das postinst des Upstream-Pakets die Maschine sofort bei der Central API an. `havora-crowdsec sync` leert die Zugangsdaten danach und warnt; genutzt werden sie ohnehin nicht (`config.yaml.local`).
 - **M2:** Caddy-Bouncer (in `havora-caddy`), AppSec auf `127.0.0.1:7422`, crowdsec-web-ui als Quadlet.
-- **Console-Anmeldung** (`crowdsec.console: true`) ist noch Handarbeit (`cscli console enroll`).
+
+## Paketquelle und Updates
+
+`crowdsec` und `crowdsec-firewall-bouncer-nftables` kommen aus dem **Spiegel von Spille IT** (Pulp, `mirror/README.md`): packagecloud → `havora/thirdparty-testing` → nach E2E-Prüfung `havora/thirdparty-stable`. `havora apply` schreibt aus `crowdsec.apt`:
+
+| Datei | Inhalt |
+|---|---|
+| `/etc/apt/sources.list.d/havora-thirdparty.sources` | deb822, `Signed-By: /usr/share/keyrings/havora-thirdparty.asc` (im Paket) |
+| `/etc/apt/preferences.d/havora-thirdparty.pref` | aus diesem Spiegel nur die beiden Pakete (990), alles andere nie (−1) |
+| `/etc/apt/apt.conf.d/51havora-thirdparty` | `Unattended-Upgrade::Origins-Pattern` `site=<host>,codename=default`; ergänzt Debians und bashclub-updates' Muster (Listen in apt.conf werden zusammengeführt) |
+
+unattended-upgrades installiert neue Versionen also wie Debian-Updates (bashclub OS: stündlich, Snapshot vor jedem dpkg-Lauf, `needrestart`). Beim Update stoppt das `prerm` des Pakets die Engine und damit den Bouncer (`Requires=`); `Wants=crowdsec-firewall-bouncer.service` im Drop-in der Engine startet ihn mit der Engine wieder. Decisions bleiben erhalten (Datenbank im Dataset). Ob ein Update bereitsteht, zeigt `havora-crowdsec status` (`apt-cache policy`), nicht `cscli`.
+
+## Verbindungen zu CrowdSec
+
+| Ziel | Wer, wann | Schalter |
+|---|---|---|
+| `api.crowdsec.net`, `papi.api.crowdsec.net` (Central API, Console, Enrollment) | Engine/LAPI nur mit Zugangsdaten in `online_api_credentials.yaml` | `crowdsec.central_api` (Vorgabe **false**); anmelden nur von Hand: `havora-crowdsec enroll [--console <Schlüssel>]` |
+| `version.crowdsec.net/latest` | `cscli` bei Hub-Operationen (`hub update`, `… install`, `upgrade`), um den Hub-Zweig zur Version zu wählen | `crowdsec.version_check` (Vorgabe **false**: `cscli.hub_branch: master` in `config.yaml.local`) |
+| `cdn-hub.crowdsec.net` (Index, Parser, Szenarien) | `cscli hub update/upgrade`: Timer `crowdsec-hubupdate.timer`, postinst jedes Paket-Updates, `havora-crowdsec sync` (fehlende Einträge) | `crowdsec.hub_update` (Vorgabe **true**; false: Timer übersprungen) |
+| `hub-data.crowdsec.net` (Datendateien: GeoLite2, Listen von CDN-Adressen, Bots) | beim Installieren bzw. Aktualisieren eines Hub-Eintrags mit `data:` | wie `hub_update` |
+
+Hub-Inhalte (Community-Parser und -Szenarien, MIT) kommen weiter direkt von CrowdSec. Die Cloud-Dienste bleiben aus und sind nur von Hand mit eigenem Konto des Kunden einschaltbar.
 
 ## Modul crowdsec
 
@@ -17,14 +38,15 @@ Stand 0.1.0. Noch offen bzw. folgt:
 | Was | Wo |
 |---|---|
 | Dataset für die LAPI-Datenbank (SQLite mit WAL) und den Stand der Listen | `rpool/hv/crowdsec` (recordsize 16K) → `/srv/hv/crowdsec` |
-| Overlay der Paketkonfiguration: LAPI `127.0.0.1:8180`, Prometheus `127.0.0.1:6060`, Journal statt Logdatei, CAPI nur mit `crowdsec.capi` | `/etc/crowdsec/config.yaml.local` |
+| Overlay der Paketkonfiguration: LAPI `127.0.0.1:8180`, Prometheus `127.0.0.1:6060`, Journal statt Logdatei, Central API nur mit `crowdsec.central_api`, fester Hub-Zweig ohne `crowdsec.version_check` | `/etc/crowdsec/config.yaml.local` |
+| Paketquelle, Pinning, unattended-upgrades (`crowdsec.apt`) | `/etc/apt/{sources.list.d,preferences.d,apt.conf.d}/…havora-thirdparty…` |
 | Profile mit `crowdsec.ban_duration` (Vorgabe 4h), Console-Freigaben aus | `/etc/havora/crowdsec/{profiles,console}.yaml` |
 | SSH-Erfassung über das Journal (`_SYSTEMD_UNIT=ssh.service`) | `/etc/crowdsec/acquis.d/havora-host.yaml` |
 | Bouncer: LAPI 8180, eigener Schlüssel (Secret `crowdsec_bouncer_key`), Modus nftables | `/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local` (0600) |
-| Drop-ins: Start erst nach dem Entsperren, Härtung, `MemoryHigh`/`MemoryMax`; Hub-Update aus (`crowdsec.hub_auto_update`) | `/etc/systemd/system/{crowdsec,crowdsec-firewall-bouncer,crowdsec-hubupdate,havora-unlock}.service.d/` |
+| Drop-ins: Start erst nach dem Entsperren, Härtung, `MemoryHigh`/`MemoryMax`; Hub-Update nach `crowdsec.hub_update` | `/etc/systemd/system/{crowdsec,crowdsec-firewall-bouncer,crowdsec-hubupdate,havora-unlock}.service.d/` |
 | Eingabe für `havora-crowdsec`: Allowlist, Listen, Tokens | `/etc/havora/crowdsec/havora.json` (0600) |
 
-Aktiviert: `crowdsec.service`, `havora-crowdsec-sync.service`, `crowdsec-firewall-bouncer.service`, `havora-crowdsec-import.timer`. Kein Firewall-Snippet: Nichts ist öffentlich oder intern erreichbar.
+Aktiviert: `crowdsec.service`, `havora-crowdsec-sync.service`, `crowdsec-firewall-bouncer.service`, `havora-crowdsec-import.timer`, `crowdsec-hubupdate.timer`. Kein Firewall-Snippet: Nichts ist öffentlich oder intern erreichbar.
 
 - **Tabellen:** Der Bouncer legt `ip crowdsec` und `ip6 crowdsec6` an (Hooks `input` und `forward`, Priorität −10, also vor `inet host`). `havora-firewall reload` ersetzt nur `inet host`, der Bouncer nur seine eigenen.
 - **Entsperren:** Engine und Bouncer starten nur mit eingehängtem `/srv/hv/crowdsec` und nach `havora-unlock.service`. War Tang beim Boot nicht erreichbar, startet `havora-unlock` sie nach dem Entsperren (`ExecStartPost`).
@@ -34,9 +56,9 @@ Aktiviert: `crowdsec.service`, `havora-crowdsec-sync.service`, `crowdsec-firewal
 
 Oneshot `havora-crowdsec-sync.service`, den `apply` bei Änderungen an `havora.json` oder am Bouncer-Schlüssel neu startet:
 - entfernt `acquis.d/setup.*.yaml` aus `cscli setup` des Pakets (Erfassung kommt nur aus den Modulen),
-- CAPI: bei `capi: false` keine Zugangsdaten, bei `true` `cscli capi register`,
+- Central API: bei `central_api: false` keine Zugangsdaten; bei `true` nur ein Hinweis, falls nicht angemeldet (anmelden nie automatisch, sondern `havora-crowdsec enroll`),
 - Maschine `havora` und Bouncer `havora-firewall` in der LAPI (die Datenbank liegt nicht mehr dort, wo das Paket sie angelegt hat),
-- fehlende Hub-Einträge der Module (`<modul>/crowdsec/hub.txt`, hier `crowdsecurity/linux`, `crowdsecurity/sshd`); braucht dann das Hub-CDN,
+- fehlende Hub-Einträge der Module (`<modul>/crowdsec/hub.txt`, hier `crowdsecurity/linux`, `crowdsecurity/sshd`) vom Hub-CDN,
 - startet die Engine neu, falls sie noch mit der Paketkonfiguration läuft,
 - gleicht die LAPI-Allowlist `havora` ab.
 
@@ -74,15 +96,21 @@ Eigene Listen in `crowdsec.blocklists` (Formate `values`, `csv`, `json`, `spamha
 
 ### Status
 
-Checkmk-Local-Check `Havora CrowdSec` (`/usr/lib/check_mk_agent/local/havora-crowdsec`): CRIT, wenn Daten gesperrt, Engine oder Bouncer aus, der Bouncer seit 5 min nicht abgerufen hat oder die Decisions einer Liste ausgelaufen sind; WARN, wenn der Stand einer Liste älter als 2 × `interval` ist. Metrik `list_entries`.
+Checkmk-Local-Check `Havora CrowdSec` (`/usr/lib/check_mk_agent/local/havora-crowdsec`): CRIT, wenn Daten gesperrt, Engine oder Bouncer aus, der Bouncer seit 5 min nicht abgerufen hat oder die Decisions einer Liste ausgelaufen sind; WARN, wenn der Stand einer Liste älter als 2 × `interval` ist, die Paketquelle fehlt oder die Central API eingeschaltet, aber nicht angemeldet ist. Im Text: bereitstehende Updates von crowdsec und dem Bouncer (`Update bereit: crowdsec 1.8.1 → 1.8.2`) und die Schalter (`Hub-Updates an, Versionsprüfung aus, Central API aus`). Metrik `list_entries`.
 
 ### Antwortdatei
 
 ```yaml
 crowdsec:
-  capi: false              # Vorgabe
-  console: false           # true verlangt capi: true
-  hub_auto_update: false   # Vorgabe; true: crowdsec-hubupdate.timer täglich
+  central_api: false       # Vorgabe; Cloud-Dienst, anmelden nur von Hand (havora-crowdsec enroll)
+  console: false           # true verlangt central_api: true
+  hub_update: true         # Vorgabe; Community-Parser/-Szenarien täglich (crowdsec-hubupdate.timer)
+  version_check: false     # Vorgabe; cscli fragt version.crowdsec.net nicht
+  apt:                     # Vorgaben: Spiegel von Spille IT, Kanal stable
+    uri: https://repo.bashclub.org/havora/thirdparty-stable
+    suite: default
+    components: all
+    signed_by: /usr/share/keyrings/havora-thirdparty.asc
   ban_duration: 4h
   allowlist: [198.51.100.20]
   default_blocklists: {spamhaus-drop: true, spamhaus-dropv6: true, feodo: false, blocklist-de: false}
@@ -97,4 +125,4 @@ crowdsec:
 tests/run-in-container.sh        # SUITE=trixie (Standard)
 ```
 
-`tests/ci.sh` (auch in der Forgejo-CI): Lint (shellcheck, pyflakes3, gitleaks), pytest (Parser, Filter, Generationswechsel, Abgleich, Status, Rendern der Vorlagen, Schema), Paketbau, lintian, Installation mit `crowdsec` und Bouncer von packagecloud (Fingerabdruck geprüft, CAPI per debconf aus), `systemd-analyze verify`, danach Import und Allowlist mit echtem `cscli` und laufender Engine. Braucht Netz. E2E auf der VM: `freehold-vm/proxmox/run-s1.sh`.
+`tests/ci.sh` (auch in der Forgejo-CI): Lint (shellcheck, pyflakes3, gitleaks), pytest (Parser, Filter, Generationswechsel, Abgleich, Status, Rendern der Vorlagen, Schema), Paketbau, lintian, Installation mit `crowdsec` und Bouncer aus dem Spiegel (Kanal testing, Fingerabdruck geprüft, CAPI per debconf aus), `systemd-analyze verify`, danach Import und Allowlist mit echtem `cscli` und laufender Engine. Braucht Netz. E2E auf der VM: `freehold-vm/proxmox/run-s1.sh`.
