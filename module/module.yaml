@@ -74,11 +74,16 @@ files:
     mode: "0600"
     reload: [havora-crowdsec-sync.service]
   # Erst den Schlüssel in der LAPI eintragen (sync), dann den Bouncer
-  # neu starten
+  # neu starten.
+  # Prüfung in eigenem Netz-Namespace: -t legt die Tabellen ip crowdsec und
+  # ip6 crowdsec6 an und löscht sie beim Beenden wieder. Im Netz des Hosts
+  # entfernte das die Tabellen des laufenden Bouncers, und beim ersten apply
+  # kollidierte es mit dem Bouncer des Pakets, der ohne Schlüssel alle 10 s
+  # neu startet (nftables: failed to flush conn … no such file or directory).
   - template: bouncer.yaml.local.j2
     dest: /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local
     mode: "0600"
-    check: [crowdsec-firewall-bouncer, -c, /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml, -t]
+    check: [unshare, --net, crowdsec-firewall-bouncer, -c, /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml, -t]
     reload: [havora-crowdsec-sync.service, crowdsec-firewall-bouncer.service]
     restart: true
 enable:

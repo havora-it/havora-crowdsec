@@ -1,3 +1,15 @@
+havora-crowdsec (0.2.1) unstable; urgency=medium
+
+  * Prüfung des Bouncer-Overlays (crowdsec-firewall-bouncer -t) in eigenem
+    Netz-Namespace (unshare --net). -t legt ip crowdsec/ip6 crowdsec6 an und
+    löscht sie beim Beenden: Im Netz des Hosts entfernte das die Tabellen des
+    laufenden Bouncers, und beim ersten havora apply kollidierte es mit dem
+    Bouncer des Pakets, der ohne Schlüssel alle 10 s neu startet
+    („nftables: failed to flush conn … no such file or directory“, apply
+    brach ab, Firewall und Samba AD blieben unkonfiguriert).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 02 Nov 2026 23:51:12 +0100
+
 havora-crowdsec (0.2.0) unstable; urgency=medium
 
   * Paketquelle: crowdsec und crowdsec-firewall-bouncer-nftables aus dem
