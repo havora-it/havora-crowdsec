@@ -49,6 +49,7 @@ Hub-Inhalte (Community-Parser und -Szenarien, MIT) kommen weiter direkt von Crow
 Aktiviert: `crowdsec.service`, `havora-crowdsec-sync.service`, `crowdsec-firewall-bouncer.service`, `havora-crowdsec-import.timer`, `crowdsec-hubupdate.timer`. Kein Firewall-Snippet: Nichts ist öffentlich oder intern erreichbar.
 
 - **Tabellen:** Der Bouncer legt `ip crowdsec` und `ip6 crowdsec6` an (Hooks `input` und `forward`, Priorität −10, also vor `inet host`). `havora-firewall reload` ersetzt nur `inet host`, der Bouncer nur seine eigenen.
+- **Prüfung der Bouncer-Konfiguration:** `havora apply` prüft das Overlay mit `unshare --net crowdsec-firewall-bouncer … -t` in einem eigenen Netz-Namespace. `-t` legt die Tabellen an und löscht sie beim Beenden; im Netz des Hosts träfe das die Tabellen des laufenden Bouncers.
 - **Entsperren:** Engine und Bouncer starten nur mit eingehängtem `/srv/hv/crowdsec` und nach `havora-unlock.service`. War Tang beim Boot nicht erreichbar, startet `havora-unlock` sie nach dem Entsperren (`ExecStartPost`).
 - **Härtung:** Die Engine läuft als root (Journal aller Dienstnutzer), mit `ProtectSystem=strict`, `NoNewPrivileges`, `PrivateTmp`, `PrivateDevices`, `RestrictAddressFamilies` u. a., `MemoryHigh=192M`/`MemoryMax=384M` (gemessen: ~115 MB mit 1 850 Decisions). Bouncer nur mit `CAP_NET_ADMIN`, `MemoryMax=128M` (~12 MB).
 

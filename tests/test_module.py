@@ -134,6 +134,18 @@ def test_bouncer(render, make_config):
     assert data["mode"] == "nftables"
 
 
+def test_bouncer_pruefung_eigener_netz_namespace():
+    # -t legt die Tabellen des Bouncers an und löscht sie wieder: nie im Netz
+    # des Hosts, sonst verschwinden die des laufenden Bouncers (bzw. die
+    # Prüfung scheitert, wenn er gerade neu startet)
+    entry = next(e for e in meta()["files"] if e["template"] == "bouncer.yaml.local.j2")
+    check = entry["check"]
+    assert check[:2] == ["unshare", "--net"]
+    assert check[2:] == ["crowdsec-firewall-bouncer", "-c",
+                         "/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml", "-t"]
+    assert all(e.get("check", [""])[0] != "crowdsec-firewall-bouncer" for e in meta()["files"])
+
+
 def test_erfassung(render, make_config):
     data = yaml.safe_load(render("acquis-host.yaml.j2", make_config()))
     assert data == {"source": "journalctl", "journalctl_filter": ["_SYSTEMD_UNIT=ssh.service"],
