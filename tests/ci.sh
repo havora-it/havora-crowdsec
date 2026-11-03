@@ -48,10 +48,12 @@ test ! -s /etc/crowdsec/online_api_credentials.yaml
 havora-crowdsec --version
 rm /usr/bin/systemctl
 dpkg-divert --local --rename --remove /usr/bin/systemctl >/dev/null
+test -f /usr/lib/systemd/system/crowdsec-firewall-bouncer.service.d/havora-wait-apply.conf
 systemd-analyze verify /usr/lib/systemd/system/havora-crowdsec-sync.service \
 	/usr/lib/systemd/system/havora-crowdsec-import.service \
 	/usr/lib/systemd/system/havora-crowdsec-import.timer \
 	/usr/lib/systemd/system/havora-crowdsec-import@e2e.service
+systemd-analyze verify /etc/systemd/system/crowdsec-firewall-bouncer.service
 echo "Installationstest OK"
 
 # Mit echtem cscli und laufender Engine (cscli prüft Decisions über die

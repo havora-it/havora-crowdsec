@@ -1,3 +1,15 @@
+havora-crowdsec (0.2.2) unstable; urgency=medium
+
+  * Bouncer bis zum ersten havora apply angehalten: Drop-in
+    crowdsec-firewall-bouncer.service.d/havora-wait-apply.conf mit
+    ConditionPathExists auf das Overlay mit dem API-Schlüssel. Vorher hing
+    der Dienst des Pakets ohne gültigen Schlüssel alle 10 s in einer
+    Neustart-Schleife („access forbidden“). Gilt auch ohne ISO bei einer
+    Paketinstallation; postinst stoppt einen schon laufenden Bouncer, solange
+    das Overlay fehlt. apply startet ihn nach der Registrierung.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 03 Nov 2026 12:00:00 +0100
+
 havora-crowdsec (0.2.1) unstable; urgency=medium
 
   * Prüfung des Bouncer-Overlays (crowdsec-firewall-bouncer -t) in eigenem

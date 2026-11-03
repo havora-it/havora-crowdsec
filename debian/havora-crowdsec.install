@@ -3,3 +3,4 @@ share/blocklists.json usr/share/havora-crowdsec
 share/checkmk/havora-crowdsec usr/lib/check_mk_agent/local
 module/* usr/share/havora/modules/crowdsec
 share/keyrings/havora-thirdparty.asc usr/share/keyrings
+systemd/havora-wait-apply.conf usr/lib/systemd/system/crowdsec-firewall-bouncer.service.d
