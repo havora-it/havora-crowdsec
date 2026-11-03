@@ -146,6 +146,20 @@ def test_bouncer_pruefung_eigener_netz_namespace():
     assert all(e.get("check", [""])[0] != "crowdsec-firewall-bouncer" for e in meta()["files"])
 
 
+def test_bouncer_wartet_auf_apply():
+    # Drop-in des Pakets: Bouncer erst mit dem Overlay, das apply schreibt
+    # (sonst Neustart-Schleife mit „access forbidden“ bis zum ersten apply)
+    dropin = configparser.ConfigParser()
+    dropin.read(ROOT / "systemd" / "havora-wait-apply.conf")
+    entry = next(e for e in meta()["files"] if e["template"] == "bouncer.yaml.local.j2")
+    assert dropin["Unit"]["ConditionPathExists"] == entry["dest"]
+    install = (ROOT / "debian" / "havora-crowdsec.install").read_text().splitlines()
+    assert ("systemd/havora-wait-apply.conf usr/lib/systemd/system/crowdsec-firewall-bouncer.service.d"
+            in install)
+    # apply startet den Bouncer nach dem Schreiben des Overlays
+    assert "crowdsec-firewall-bouncer.service" in meta()["enable"]
+
+
 def test_erfassung(render, make_config):
     data = yaml.safe_load(render("acquis-host.yaml.j2", make_config()))
     assert data == {"source": "journalctl", "journalctl_filter": ["_SYSTEMD_UNIT=ssh.service"],

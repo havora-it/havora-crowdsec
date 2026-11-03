@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+# Drop-in havora-wait-apply.conf: Bouncer bis zum ersten havora apply
+# angehalten. Ein Bouncer, der schon in der Neustart-Schleife des Pakets
+# hängt (ohne gültigen Schlüssel), wird gestoppt; nach apply bleibt er
+# unberührt.
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || true
+	if [ ! -e /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local ]; then
+		deb-systemd-invoke stop crowdsec-firewall-bouncer.service >/dev/null || true
+	fi
+fi
+
+#DEBHELPER#
