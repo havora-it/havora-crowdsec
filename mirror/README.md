@@ -1,4 +1,4 @@
-# Spiegel für crowdsec und den nftables-Bouncer
+# Spiegel für crowdsec, den nftables-Bouncer und den CrowdSec-Hub
 
 ADR 0023, Option A3: Die Upstream-Pakete `crowdsec` und `crowdsec-firewall-bouncer-nftables` (packagecloud, MIT) kommen nicht direkt auf die Kundenserver, sondern über Pulp. Neue Versionen landen erst in **testing**, nach der E2E-Prüfung in **stable**. Kundenserver beziehen stable (`crowdsec.apt.uri`) und installieren Updates mit unattended-upgrades.
 
@@ -66,3 +66,34 @@ Nachts 2:40: `sync`; bei neuer Version `mirror/e2e.sh` (Szenario S1 aus `freehol
 ## Wechsel auf apt.havora-it.de
 
 Caddy auf dem Pulp-Server: `apt.havora-it.de { import pulp /pulp/content/havora }` (dann `https://apt.havora-it.de/thirdparty-stable`). Auf den Servern genügt `crowdsec.apt.uri` in der Antwortdatei bzw. eine neue Vorgabe im Schema. Bekommt `apt.havora-it.de` einen eigenen Schlüssel (ADR 0019), liefert `havora-crowdsec` ihn in `/usr/share/keyrings/havora-thirdparty.asc` mit (in der Übergangszeit beide Schlüssel in der Datei).
+
+## Hub-Spiegel (havora-hub-mirror)
+
+Der Hub ist kein apt-Paket: `cscli` lädt `<vorlage % (zweig, ".index.json")>` (Schlüssel `cscli.__hub_url_template__`, Vorgabe `https://cdn-hub.crowdsec.net/crowdsecurity/%s/%s`). Das postinst von crowdsec ruft unter `set -e` `cscli hub update`, `hub upgrade` und `setup unattended`; ohne erreichbaren Hub scheitert die Installation. Einträge mit `data:` laden zusätzlich Dateien von `hub-data.crowdsec.net` (u. a. GeoLite2 für `crowdsecurity/geoip-enrich`, Teil von `crowdsecurity/linux`), diese Adressen stehen fest im Inhalt.
+
+`mirror/havora-hub-mirror sync` (nachts im Workflow `Spiegel`, Schritt „CrowdSec-Hub“):
+
+1. Index `master/.index.json?with_content=true` holen; jeden Inhalt gegen den sha256 der neuesten Version prüfen (Abbruch bei Abweichung). Eine Signatur gibt es upstream nicht.
+2. Datendateien von `hub-data.crowdsec.net` laden (bedingt per ETag/Last-Modified; fehlt eine upstream mit 404, bleibt der alte Stand).
+3. In den Inhalten `https://hub-data.crowdsec.net/` durch `<spiegel>/data/` ersetzen, Prüfsumme der neuesten Version neu setzen. Umgeschriebene Prüfsummen früherer Versionen merkt sich der Spiegel in `havora-hub.json` und setzt sie wieder ein, sonst gälten installierte Einträge als verändert („tainted“) und `hub upgrade` ließe sie liegen. Andere Datenquellen (z. B. arvancloud) bleiben unverändert.
+4. `master/.index.json`, `data/…`, `havora-hub.json` (Hub-Stand mit Datum, Upstream-Prüfsummen, sha256 der Datendateien) als **eine** neue Version ins Pulp-Datei-Repository; ohne Änderung keine neue Version.
+
+Einzelne Eintragsdateien gibt es im Spiegel nicht: Der Index enthält alle Inhalte, `cscli` nimmt sie von dort (auch ohne `hub_with_content`, Pulp liefert unter `.index.json` immer den Index mit Inhalten).
+
+| Pulp-Objekt (angelegt 2026-11-04) | Name |
+|---|---|
+| Datei-Repository (`retain_repo_versions` 30, autopublish) | `havora-hub-testing`, Nutzer `ci` hat `file.filerepository_owner` |
+| Distribution | `havora-hub-testing`, Basis-Pfad `havora/testing-hub` – über die Caddy-Regel `/havora/testing*` **nicht öffentlich**, intern `http://192.168.221.6:8080/pulp/content/havora/testing-hub/` |
+
+```
+mirror/havora-hub-mirror sync [--force]
+mirror/havora-hub-mirror status            # Versionen, Hub-Stand
+mirror/havora-hub-mirror rollback <n>      # Inhalt von Version n wird neueste Version
+mirror/havora-hub-mirror build <dir> --mirror-url <url>   # ohne Pulp
+```
+
+Umgebung: `PULP_URL`, `PULP_USER`, `PULP_PASSWORD`; `HUB_MIRROR_URL` (Adresse, unter der Server den Spiegel erreichen – steht in den umgeschriebenen Datenquellen; Wechsel der Adresse baut den Stand neu auf), `HUB_REPOSITORY`, `HUB_UPSTREAM`.
+
+Server: `crowdsec.hub_url: http://192.168.221.6:8080/pulp/content/havora/testing-hub` in der Antwortdatei, vor der ersten Installation `CROWDSEC_HUB_URL=… upstream/apt-source.sh`. Wer von `upstream` auf den Spiegel wechselt, hat Einträge mit Datendateien in der Upstream-Fassung; `hub upgrade` hält sie für verändert, bis `cscli hub upgrade --force` sie einmal ersetzt.
+
+**Offen (Thorsten):** öffentlicher Spiegel (apt.havora-it.de bzw. Hetzner-Pulp) und Vorgabe `hub_url` auf den Spiegel. Vorher klären: Weiterverbreitung von **GeoLite2 (MaxMind)**, das CrowdSec über `hub-data` verteilt.
