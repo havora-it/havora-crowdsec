@@ -33,6 +33,8 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           TOKEN: ${{ secrets.FREEHOLD_CI_TOKEN }}
+          # mirror/ und upstream/ gehen nicht ins Paket (nur Mirror-Workflow bzw. CI)
+          VERSION_BUMP_IGNORE: '^(mirror|upstream)/'
         run: |
           if [ -z "$TOKEN" ]; then echo "::error::Org-Secret FREEHOLD_CI_TOKEN fehlt"; exit 1; fi
           auth=$(printf 'ci:%s' "$TOKEN" | base64 -w0)
