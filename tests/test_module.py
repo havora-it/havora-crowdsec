@@ -231,3 +231,17 @@ def test_katalog():
     for name, entry in catalog.items():
         assert entry["url"].startswith("https://"), name
         assert entry["attribution"] and entry["terms"], name
+
+
+def test_tang_allowlist_follows_unlock_pins(render, make_config):
+    """storage.unlock (ADR 0005, Nachtrag 2026-11-04): Tang nur mit Pin tang; ohne storage.encryption kein Fehler."""
+    def hosts(config, facts):
+        data = json.loads(render("havora.json.j2", config, facts=facts))
+        return [h["value"] for h in data["allowlist"]["hosts"] if h["kind"] == "url"]
+    config = make_config()
+    tang = config["storage"]["encryption"]["tang"]
+    config["storage"]["encryption"] = {"tang": tang}
+    assert hosts(config, {"unlock": {"pins": ["tpm", "tang"]}}) == ["http://tang.example.org"]
+    assert hosts(config, {"unlock": {"pins": ["keyfile"]}}) == []
+    del config["storage"]["encryption"]
+    assert hosts(config, {"unlock": {"pins": ["keyfile"]}}) == []

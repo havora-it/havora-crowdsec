@@ -1,3 +1,13 @@
+havora-crowdsec (0.2.3) unstable; urgency=medium
+
+  * Allowlist der Tang-Server nach storage.unlock (ADR 0005, Nachtrag
+    2026-11-04): nur mit Pin tang (facts.unlock von havora-core >= 0.45.0,
+    sonst wie bisher storage.encryption.method). Ohne
+    storage.encryption brach die Vorlage havora.json.j2 ab (im ISO-E2E mit
+    Vorgabe Schlüsseldatei gefunden).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Wed, 04 Nov 2026 12:00:00 +0100
+
 havora-crowdsec (0.2.2) unstable; urgency=medium
 
   * Bouncer bis zum ersten havora apply angehalten: Drop-in

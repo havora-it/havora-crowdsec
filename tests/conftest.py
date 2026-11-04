@@ -148,13 +148,13 @@ def make_config(fragment):
 
 @pytest.fixture
 def render():
-    def render(template, config, secrets=None):
+    def render(template, config, secrets=None, facts=None):
         secrets = secrets if secrets is not None else {"crowdsec_bouncer_key": "SCHLUESSEL"}
         env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / "module" / "templates")),
                                  undefined=jinja2.StrictUndefined, keep_trailing_newline=True,
                                  autoescape=False)
         env.filters["network"] = _network
         env.filters["ip"] = _ip
-        env.globals.update(config=config, facts={}, home=None, secret=lambda n: secrets[n])
+        env.globals.update(config=config, facts=facts or {}, home=None, secret=lambda n: secrets[n])
         return env.get_template(template).render()
     return render

@@ -17,8 +17,16 @@
 {%- for value in cs.allowlist -%}
   {%- set ns.networks = ns.networks + [{"value": value, "comment": "crowdsec.allowlist"}] -%}
 {%- endfor -%}
-{%- set tang = config.storage.encryption.get("tang") -%}
-{%- if config.storage.encryption.method == "tang-sss" and tang -%}
+{#- Tang nur, wenn Pin tang gewählt (storage.unlock, ADR 0005 Nachtrag 2026-11-04;
+    ältere havora-core ohne facts.unlock: storage.encryption.method) -#}
+{%- set enc = config.storage.get("encryption") or {} -%}
+{%- set tang = enc.get("tang") -%}
+{%- if facts.unlock is defined -%}
+  {%- set use_tang = "tang" in facts.unlock.pins -%}
+{%- else -%}
+  {%- set use_tang = enc.get("method") == "tang-sss" -%}
+{%- endif -%}
+{%- if use_tang and tang -%}
   {%- for server in tang.servers -%}
     {%- set ns.hosts = ns.hosts + [{"value": server.url, "kind": "url", "comment": "Tang-Server"}] -%}
   {%- endfor -%}
