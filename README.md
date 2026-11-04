@@ -29,7 +29,7 @@ unattended-upgrades installiert neue Versionen also wie Debian-Updates (bashclub
 | `cdn-hub.crowdsec.net` (Index, Parser, Szenarien) | `cscli hub update/upgrade`: Timer `crowdsec-hubupdate.timer`, postinst jedes Paket-Updates, `havora-crowdsec sync` (fehlende Einträge) | `crowdsec.hub_update` (Vorgabe **true**; false: Timer übersprungen) |
 | `hub-data.crowdsec.net` (Datendateien: GeoLite2, Listen von CDN-Adressen, Bots) | beim Installieren bzw. Aktualisieren eines Hub-Eintrags mit `data:` | wie `hub_update` |
 
-Hub-Inhalte (Community-Parser und -Szenarien, MIT) kommen weiter direkt von CrowdSec. Die Cloud-Dienste bleiben aus und sind nur von Hand mit eigenem Konto des Kunden einschaltbar.
+Hub-Inhalte (Community-Parser und -Szenarien, MIT) kommen nach Vorgabe (`crowdsec.hub_url: upstream`) direkt von CrowdSec. Mit `crowdsec.hub_url: <adresse>` kommen Index, Inhalte und Datendateien aus dem Hub-Spiegel von Spille IT (`mirror/havora-hub-mirror`, `cscli.__hub_url_template__` in `config.yaml.local`); dann braucht weder das postinst von crowdsec noch `havora-crowdsec sync` `cdn-hub.crowdsec.net` oder `hub-data.crowdsec.net`. Vor der ersten Installation setzt `CROWDSEC_HUB_URL` in `upstream/apt-source.sh` dasselbe. Der Spiegel liegt bisher nur intern (`http://192.168.221.6:8080/pulp/content/havora/testing-hub`), siehe `mirror/README.md`. Die Cloud-Dienste bleiben aus und sind nur von Hand mit eigenem Konto des Kunden einschaltbar.
 
 ## Modul crowdsec
 
@@ -107,6 +107,7 @@ crowdsec:
   central_api: false       # Vorgabe; Cloud-Dienst, anmelden nur von Hand (havora-crowdsec enroll)
   console: false           # true verlangt central_api: true
   hub_update: true         # Vorgabe; Community-Parser/-Szenarien täglich (crowdsec-hubupdate.timer)
+  hub_url: upstream        # Vorgabe; oder Adresse des Hub-Spiegels (mirror/README.md)
   version_check: false     # Vorgabe; cscli fragt version.crowdsec.net nicht
   apt:                     # Vorgaben: Spiegel von Spille IT, Kanal stable
     uri: https://repo.bashclub.org/havora/thirdparty-stable

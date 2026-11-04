@@ -33,7 +33,15 @@ chmod +x /usr/bin/systemctl
 
 # Spiegel mit geprüftem Schlüssel, Central API per debconf aus; Kanal
 # testing: neue CrowdSec-Versionen fallen hier vor der Freigabe auf
-CROWDSEC_APT_URI=${CROWDSEC_APT_URI:-https://repo.bashclub.org/havora/thirdparty-testing} sh upstream/apt-source.sh
+# Hub aus dem Spiegel (mirror/havora-hub-mirror, intern auf dem
+# bashclub-Pulp); CrowdSec selbst gesperrt: Die Installation gelingt nur über
+# den Spiegel. CROWDSEC_HUB_URL=upstream prüft den Weg über CrowdSec.
+hub=${CROWDSEC_HUB_URL:-http://192.168.221.6:8080/pulp/content/havora/testing-hub}
+if [ "$hub" != upstream ]; then
+	printf '127.0.0.9 cdn-hub.crowdsec.net hub-data.crowdsec.net\n' >>/etc/hosts
+fi
+CROWDSEC_HUB_URL=$hub \
+	CROWDSEC_APT_URI=${CROWDSEC_APT_URI:-https://repo.bashclub.org/havora/thirdparty-testing} sh upstream/apt-source.sh
 apt-get update -qq
 apt-cache policy crowdsec | grep -q 'repo.bashclub.org/havora/thirdparty'
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-crowdsec_*.deb >/dev/null
@@ -46,6 +54,15 @@ test -x /usr/lib/check_mk_agent/local/havora-crowdsec
 # debconf-Vorbelegung wirkt: keine Anmeldung bei der Central API
 test ! -s /etc/crowdsec/online_api_credentials.yaml
 havora-crowdsec --version
+if [ "$hub" != upstream ]; then
+	# Index aus dem Spiegel, Collection mit Datendateien (GeoLite2 über
+	# crowdsecurity/geoip-enrich) ohne CrowdSec
+	grep -q "${hub}/data/" /etc/crowdsec/hub/.index.json
+	cscli --error collections install crowdsecurity/linux
+	test -s /var/lib/crowdsec/data/GeoLite2-City.mmdb
+	cscli --error hub upgrade
+	echo "Hub-Spiegel OK: $hub"
+fi
 rm /usr/bin/systemctl
 dpkg-divert --local --rename --remove /usr/bin/systemctl >/dev/null
 test -f /usr/lib/systemd/system/crowdsec-firewall-bouncer.service.d/havora-wait-apply.conf
