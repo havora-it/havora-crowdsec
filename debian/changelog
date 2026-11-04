@@ -1,3 +1,17 @@
+havora-crowdsec (0.2.4) unstable; urgency=medium
+
+  * crowdsec.hub_url: Hub (Index, Inhalte, Datendateien) aus dem Spiegel von
+    Spille IT statt von cdn-hub.crowdsec.net/hub-data.crowdsec.net
+    (cscli.__hub_url_template__ in config.yaml.local; Vorgabe upstream,
+    bis es einen öffentlichen Spiegel gibt). upstream/apt-source.sh setzt
+    dasselbe vor der ersten Installation (CROWDSEC_HUB_URL): Das postinst
+    von crowdsec scheitert sonst ohne erreichbaren Hub.
+  * mirror/havora-hub-mirror: Hub-Spiegel nach Pulp (havora/testing-hub,
+    intern), nachts im Workflow Spiegel. Der Workflow lief seit 2026-10-30
+    nicht (setup-distro fehlte, actions/checkout ohne node).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Wed, 04 Nov 2026 23:00:00 +0100
+
 havora-crowdsec (0.2.3) unstable; urgency=medium
 
   * Allowlist der Tang-Server nach storage.unlock (ADR 0005, Nachtrag

@@ -25,11 +25,19 @@ api:
       # Central API
       credentials_path: /etc/havora/crowdsec/online_api_credentials.yaml
 {%- endif %}
-{%- if not config.crowdsec.version_check %}
+{%- set hub_url = config.crowdsec.hub_url | default("upstream") %}
+{%- if not config.crowdsec.version_check or hub_url != "upstream" %}
 cscli:
+{%- if not config.crowdsec.version_check %}
   # crowdsec.version_check: false – fester Hub-Zweig, cscli fragt nicht
   # version.crowdsec.net; neue Versionen kommen über den Paketspiegel
   hub_branch: master
+{%- endif %}
+{%- if hub_url != "upstream" %}
+  # crowdsec.hub_url: Hub (Index mit Inhalten, Datendateien) aus dem Spiegel
+  # von Spille IT (mirror/havora-hub-mirror) statt von cdn-hub.crowdsec.net
+  __hub_url_template__: "{{ hub_url }}/%s/%s"
+{%- endif %}
 {%- endif %}
 prometheus:
   # Für Checkmk (später), nur lokal

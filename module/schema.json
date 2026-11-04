@@ -21,6 +21,12 @@
           "default": true,
           "description": "Hub-Inhalte (Community-Parser und -Szenarien) täglich aktualisieren: cscli hub update und hub upgrade über crowdsec-hubupdate.timer des Pakets, Engine neu laden nur bei Änderungen. false: nur fehlende Einträge installiert havora-crowdsec sync"
         },
+        "hub_url": {
+          "type": "string",
+          "pattern": "^(upstream|https?://[^\\s%]*[^\\s%/])$",
+          "default": "upstream",
+          "description": "Quelle des CrowdSec-Hubs (Index, Parser, Szenarien, Datendateien): Adresse des Spiegels von Spille IT (mirror/havora-hub-mirror, z. B. http://192.168.221.6:8080/pulp/content/havora/testing-hub, nur intern) oder upstream = CrowdSec direkt (cdn-hub.crowdsec.net, hub-data.crowdsec.net). Setzt cscli.__hub_url_template__ in config.yaml.local; vor der ersten Installation dasselbe über CROWDSEC_HUB_URL in upstream/apt-source.sh"
+        },
         "version_check": {
           "type": "boolean",
           "default": false,

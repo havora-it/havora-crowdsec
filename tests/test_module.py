@@ -83,6 +83,21 @@ def test_versionspruefung(render, make_config):
     assert "cscli" not in data
 
 
+def test_hub_spiegel(render, make_config, fragment):
+    # Vorgabe upstream: keine Vorlage, cscli nimmt cdn-hub.crowdsec.net
+    data = yaml.safe_load(render("config.yaml.local.j2", make_config()))
+    assert "__hub_url_template__" not in data["cscli"]
+    url = "http://192.168.221.6:8080/pulp/content/havora/testing-hub"
+    data = yaml.safe_load(render("config.yaml.local.j2", make_config({"hub_url": url})))
+    assert data["cscli"] == {"hub_branch": "master", "__hub_url_template__": url + "/%s/%s"}
+    data = yaml.safe_load(render("config.yaml.local.j2", make_config({"hub_url": url, "version_check": True})))
+    assert data["cscli"] == {"__hub_url_template__": url + "/%s/%s"}
+    validator = jsonschema.Draft202012Validator(fragment)
+    assert list(validator.iter_errors({"crowdsec": {"hub_url": url}})) == []
+    for bad in (url + "/", url + "/%s/%s", "ftp://x", "spiegel"):
+        assert list(validator.iter_errors({"crowdsec": {"hub_url": bad}})), bad
+
+
 def test_paketquelle(render, make_config):
     sources = render("apt.sources.j2", make_config())
     fields = dict(line.split(": ", 1) for line in sources.splitlines() if line and not line.startswith("#"))

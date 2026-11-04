@@ -1,0 +1,460 @@
+#!/usr/bin/python3
+"""havora-hub-mirror: CrowdSec-Hub (Index und Datendateien) über Pulp spiegeln.
+
+Der Hub ist kein apt-Paket. cscli holt den Index von
+<vorlage % (zweig, ".index.json")> (config.yaml: cscli.__hub_url_template__),
+die Inhalte der Einträge stehen mit with_content=true im Index selbst. Beim
+Installieren laden Einträge Datendateien von festen Adressen
+(data: source_url, fast alle https://hub-data.crowdsec.net/…).
+
+Ablauf von sync:
+  1. Index des Zweigs master mit Inhalten von CrowdSec holen.
+  2. Jeden Inhalt gegen den sha256 der neuesten Version im Index prüfen
+     (Abbruch bei Abweichung).
+  3. Datendateien von hub-data.crowdsec.net laden (bedingt: ETag/Last-Modified
+     aus dem letzten Stand, unverändert = kein Download).
+  4. In den Inhalten https://hub-data.crowdsec.net/ durch <spiegel>/data/
+     ersetzen und die Prüfsumme der neuesten Version neu setzen. Umgeschriebene
+     Prüfsummen früherer Versionen kommen aus dem letzten Stand
+     (havora-hub.json), damit installierte Einträge nicht als verändert
+     („tainted“) gelten und hub upgrade sie weiter aktualisiert.
+  5. master/.index.json, data/… und havora-hub.json in einem Schritt als neue
+     Version ins Pulp-Datei-Repository (autopublish, die Distribution liefert
+     immer die neueste). Ohne Änderung keine neue Version.
+
+  sync [--force]       wie oben
+  build <verzeichnis>  Schritte 1–4 ohne Pulp (Test, Offline-Stand)
+  status               Versionen des Repositorys mit Hub-Stand
+  rollback <version>   Inhalt einer früheren Version wieder zur neuesten machen
+
+Nur Standardbibliothek. Pulp-Zugang: PULP_URL, PULP_USER, PULP_PASSWORD.
+HUB_REPOSITORY (Standard havora-hub-testing), HUB_MIRROR_URL (Adresse, unter
+der Server den Spiegel erreichen; Standard die Content-App von PULP_URL mit
+havora/testing-hub), HUB_UPSTREAM (Vorlage, Standard CrowdSec-CDN).
+Ergebnis für Forgejo Actions in $GITHUB_OUTPUT (hub_changed, hub_version).
+"""
+
+import argparse
+import base64
+import binascii
+import datetime
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+UPSTREAM = "https://cdn-hub.crowdsec.net/crowdsecurity/%s/%s"
+BRANCHES = ("master",)
+# Nur diese Datenquelle wird gespiegelt; andere (einzelne Einträge laden von
+# Anbieter-Seiten) bleiben unverändert und brauchen weiter Netz
+DATA_PREFIX = "https://hub-data.crowdsec.net/"
+REPOSITORY = "havora-hub-testing"
+BASE_PATH = "havora/testing-hub"
+STATE = "havora-hub.json"
+FORMAT = 1
+SOURCE_URL = re.compile(r"""(source_url:\s*["']?)(https?://[^\s"']+)""")
+
+
+class Error(Exception):
+    pass
+
+
+class Missing(Error):
+    """Datendatei fehlt upstream (404/410)."""
+
+
+def log(text):
+    print(text, flush=True)
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def output(**values):
+    target = os.environ.get("GITHUB_OUTPUT")
+    for key, value in values.items():
+        log(f"{key}={value}")
+        if target:
+            with open(target, "a") as f:
+                f.write(f"{key}={value}\n")
+
+
+# --- Hub (ohne Pulp) ----------------------------------------------------------
+
+def decode(content):
+    """Inhalt aus dem Index wie cscli: base64, sonst Klartext. Gibt (bytes,
+    war_base64) zurück."""
+    try:
+        return base64.b64decode(content.replace("\n", "").replace("\r", ""), validate=True), True
+    except (binascii.Error, ValueError):
+        return content.encode(), False
+
+
+def data_urls(text):
+    return [m.group(2) for m in SOURCE_URL.finditer(text)]
+
+
+def rewrite(text, mirror_url):
+    """Datenquellen von hub-data.crowdsec.net auf den Spiegel umschreiben."""
+    def sub(m):
+        url = m.group(2)
+        if url.startswith(DATA_PREFIX):
+            url = f"{mirror_url}/data/{url[len(DATA_PREFIX):]}"
+        return m.group(1) + url
+    return SOURCE_URL.sub(sub, text)
+
+
+def data_path(url):
+    """hub-data-Adresse → Pfad im Spiegel (data/…), ohne Ausbruch."""
+    rel = urllib.parse.urlsplit(url).path.lstrip("/")
+    parts = rel.split("/")
+    if not rel or any(p in ("", ".", "..") for p in parts):
+        raise Error(f"Datenquelle mit ungültigem Pfad: {url}")
+    return "data/" + rel
+
+
+def transform(index, mirror_url, old_digests):
+    """Index prüfen und umschreiben. Gibt (index, digests, urls, warnungen)
+    zurück: digests = umgeschriebene Prüfsummen je Eintrag und Version
+    (bisherige plus neue), urls = zu spiegelnde Datenquellen."""
+    digests = {k: dict(v) for k, v in old_digests.items()}
+    urls, warnings = set(), []
+    for kind, items in index.items():
+        if not isinstance(items, dict):
+            continue
+        for name, item in items.items():
+            key = f"{kind}/{name}"
+            versions = item.get("versions") or {}
+            latest = item.get("version")
+            want = (versions.get(latest) or {}).get("digest")
+            if "content" not in item:
+                warnings.append(f"{key}: ohne Inhalt im Index (wird nicht gespiegelt)")
+                continue
+            raw, b64 = decode(item["content"])
+            if not want or sha256(raw) != want:
+                raise Error(f"{key} {latest}: Inhalt passt nicht zur Prüfsumme im Index "
+                            f"({sha256(raw)} statt {want})")
+            text = raw.decode()
+            for url in data_urls(text):
+                if url.startswith(DATA_PREFIX):
+                    urls.add(url)
+                else:
+                    warnings.append(f"{key}: Datenquelle {url} nicht gespiegelt")
+            new = rewrite(text, mirror_url)
+            if new != text:
+                encoded = new.encode()
+                item["content"] = base64.b64encode(encoded).decode() if b64 else new
+                digests.setdefault(key, {})[latest] = sha256(encoded)
+            for version, info in versions.items():
+                if version in digests.get(key, {}):
+                    info["digest"] = digests[key][version]
+    return index, digests, sorted(urls), warnings
+
+
+def http_get(url, headers=None, timeout=600):
+    req = urllib.request.Request(url, headers={"User-Agent": "havora-hub-mirror", **(headers or {})})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def fetch_data(url, dest, previous):
+    """Datendatei laden; mit previous (etag, last_modified) bedingt.
+    Gibt None zurück, wenn unverändert (304), sonst Metadaten."""
+    headers = {}
+    if previous.get("etag"):
+        headers["If-None-Match"] = previous["etag"]
+    if previous.get("last_modified"):
+        headers["If-Modified-Since"] = previous["last_modified"]
+    try:
+        with http_get(url, headers) as r:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            h = hashlib.sha256()
+            size = 0
+            with open(dest, "wb") as f:
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+                    h.update(chunk)
+                    size += len(chunk)
+            return {"sha256": h.hexdigest(), "size": size, "etag": r.headers.get("ETag", ""),
+                    "last_modified": r.headers.get("Last-Modified", "")}
+    except urllib.error.HTTPError as e:
+        if e.code == 304 and previous.get("sha256"):
+            return None
+        if e.code in (404, 410):
+            raise Missing(f"{url}: HTTP {e.code}") from e
+        raise Error(f"{url}: HTTP {e.code}") from e
+    except urllib.error.URLError as e:
+        raise Error(f"{url}: {e.reason}") from e
+
+
+def build(workdir, mirror_url, previous, upstream=UPSTREAM):
+    """Spiegelstand in workdir aufbauen. previous: letzter havora-hub.json (oder
+    {}). Datendateien, die sich nicht geändert haben, liegen nicht in workdir
+    (sie sind schon im Spiegel). Gibt den neuen Stand zurück."""
+    workdir = Path(workdir)
+    if previous.get("mirror_url") not in (None, mirror_url):
+        log(f"Spiegeladresse geändert ({previous['mirror_url']} → {mirror_url}): Stand neu")
+        previous = {}
+    state = {"format": FORMAT, "mirror_url": mirror_url, "upstream": upstream,
+             "synced": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+             "branches": {}, "data": {}, "digests": dict(previous.get("digests", {}))}
+    urls = set()
+    for branch in BRANCHES:
+        url = upstream % (branch, ".index.json") + "?with_content=true"
+        with http_get(url) as r:
+            raw = r.read()
+            etag = r.headers.get("ETag", "")
+        index, state["digests"], branch_urls, warnings = transform(json.loads(raw), mirror_url, state["digests"])
+        for w in warnings:
+            log(f"Hinweis: {w}")
+        urls |= set(branch_urls)
+        text = json.dumps(index, indent=2, sort_keys=True).encode() + b"\n"
+        dest = workdir / branch / ".index.json"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(text)
+        count = sum(len(v) for v in index.values() if isinstance(v, dict))
+        state["branches"][branch] = {"upstream_sha256": sha256(raw), "upstream_etag": etag,
+                                     "sha256": sha256(text), "items": count}
+        log(f"{branch}: {count} Einträge, {len(branch_urls)} Datenquellen")
+    old_data = previous.get("data", {})
+    fetched = 0
+    for url in sorted(urls):
+        path = data_path(url)
+        try:
+            meta = fetch_data(url, workdir / path, old_data.get(url, {}))
+        except Missing as e:
+            # Lücke upstream: alten Stand behalten, sonst fehlt die Datei auch
+            # im Spiegel (cscli scheitert dann wie bei CrowdSec selbst)
+            if old_data.get(url, {}).get("sha256"):
+                log(f"Hinweis: {e}, behalte den bisherigen Stand")
+                state["data"][url] = old_data[url]
+            else:
+                log(f"Hinweis: {e}, fehlt auch im Spiegel")
+            continue
+        if meta is None:
+            state["data"][url] = old_data[url]
+        else:
+            meta["path"] = path
+            state["data"][url] = meta
+            fetched += 1
+    log(f"Datendateien: {len(urls)}, davon {fetched} geladen")
+    (workdir / STATE).write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+    return state
+
+
+def same(a, b):
+    """Gleicher Hub-Stand (ohne Zeitstempel und ETags)?"""
+    def key(s):
+        return ({k: v.get("sha256") for k, v in s.get("branches", {}).items()},
+                {k: v.get("sha256") for k, v in s.get("data", {}).items()},
+                s.get("mirror_url"))
+    return key(a) == key(b)
+
+
+# --- Pulp ---------------------------------------------------------------------
+
+class Pulp:
+    def __init__(self):
+        try:
+            self.base = os.environ["PULP_URL"].rstrip("/")
+            user, password = os.environ["PULP_USER"], os.environ["PULP_PASSWORD"]
+        except KeyError as e:
+            raise Error(f"{e.args[0]} fehlt (Forgejo-Secret)") from e
+        self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+    def request(self, method, href, body=None, headers=None, raw=None):
+        url = href if href.startswith("http") else self.base + href
+        data = json.dumps(body).encode() if body is not None else raw
+        hdrs = {"Authorization": self.auth, "User-Agent": "havora-hub-mirror"}
+        if body is not None:
+            hdrs["Content-Type"] = "application/json"
+        hdrs.update(headers or {})
+        req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
+        try:
+            with urllib.request.urlopen(req, timeout=3600) as r:
+                text = r.read()
+        except urllib.error.HTTPError as e:
+            raise Error(f"{method} {href}: HTTP {e.code} {e.read()[:300]!r}") from e
+        return json.loads(text) if text else None
+
+    def get(self, href):
+        return self.request("GET", href)
+
+    def all(self, href):
+        out, sep = [], "&" if "?" in href else "?"
+        url = f"{href}{sep}limit=500"
+        while url:
+            page = self.get(url)
+            out += page["results"]
+            url = page.get("next")
+        return out
+
+    def wait(self, task_href, timeout=1800):
+        deadline = time.monotonic() + timeout
+        while True:
+            task = self.get(task_href)
+            if task["state"] == "completed":
+                return task
+            if task["state"] in ("failed", "canceled"):
+                raise Error(f"Pulp-Aufgabe {task_href}: {task['state']}: {task.get('error')}")
+            if time.monotonic() > deadline:
+                raise Error(f"Pulp-Aufgabe {task_href}: Zeitlimit")
+            time.sleep(1)
+
+    def repo(self, name):
+        res = self.get(f"/pulp/api/v3/repositories/file/file/?name={urllib.parse.quote(name)}")["results"]
+        if not res:
+            raise Error(f"Pulp-Repository {name} fehlt (mirror/README.md)")
+        return res[0]
+
+    def content(self, version_href):
+        """relative_path → (sha256, pulp_href) einer Repository-Version."""
+        if not version_href:
+            return {}
+        fields = "pulp_href,relative_path,sha256"
+        return {c["relative_path"]: (c["sha256"], c["pulp_href"]) for c in
+                self.all(f"/pulp/api/v3/content/file/files/?repository_version={version_href}&fields={fields}")}
+
+    def upload(self, path, rel):
+        """Datei als Inhalt anlegen (ohne Repository). Gibt es ihn schon
+        (gleicher Pfad und Prüfsumme), liefert Pulp den vorhandenen."""
+        boundary = "havora-" + sha256(rel.encode())[:24]
+        head = (f'--{boundary}\r\nContent-Disposition: form-data; name="relative_path"\r\n\r\n{rel}\r\n'
+                f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{Path(rel).name}"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n").encode()
+        body = head + Path(path).read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+        task = self.request("POST", "/pulp/api/v3/content/file/files/", raw=body,
+                            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        done = self.wait(task["task"])
+        hrefs = [h for h in done.get("created_resources", []) if "/content/file/files/" in h]
+        if not hrefs:
+            raise Error(f"{rel}: Pulp meldet keinen Inhalt")
+        return hrefs[0]
+
+    def modify(self, repo, add, remove, base_version=None):
+        body = {"add_content_units": sorted(add), "remove_content_units": sorted(remove)}
+        if base_version:
+            body["base_version"] = base_version
+        task = self.request("POST", f"{repo['pulp_href']}modify/", body)
+        self.wait(task["task"])
+        return self.get(repo["pulp_href"])
+
+
+def content_url(pulp):
+    return f"{pulp.base}/pulp/content/{BASE_PATH}"
+
+
+def published_state(pulp, repo):
+    content = pulp.content(repo["latest_version_href"])
+    if STATE not in content:
+        return {}
+    with http_get(f"{content_url(pulp)}/{STATE}") as r:
+        state = json.load(r)
+    if sha256(json.dumps(state, indent=2, sort_keys=True).encode() + b"\n") != content[STATE][0]:
+        # Distribution noch nicht auf dem neuesten Stand: lieber neu aufbauen
+        log("Hinweis: veröffentlichter Stand weicht vom Repository ab")
+    return state
+
+
+def version_number(href):
+    return href.rstrip("/").rsplit("/", 1)[-1] if href else "0"
+
+
+def cmd_sync(pulp, args):
+    repo = pulp.repo(os.environ.get("HUB_REPOSITORY", REPOSITORY))
+    mirror_url = os.environ.get("HUB_MIRROR_URL", content_url(pulp)).rstrip("/")
+    previous = published_state(pulp, repo)
+    with tempfile.TemporaryDirectory(prefix="havora-hub-") as work:
+        state = build(work, mirror_url, previous, os.environ.get("HUB_UPSTREAM", UPSTREAM))
+        if same(state, previous) and not args.force:
+            log("Hub unverändert")
+            output(hub_changed="false", hub_version=version_number(repo["latest_version_href"]))
+            return 0
+        have = pulp.content(repo["latest_version_href"])
+        want = {}
+        files = sorted(p for p in Path(work).rglob("*") if p.is_file())
+        for f in files:
+            rel = str(f.relative_to(work))
+            if have.get(rel, ("",))[0] == sha256(f.read_bytes()):
+                want[rel] = have[rel][1]
+            else:
+                want[rel] = pulp.upload(f, rel)
+                log(f"hochgeladen: {rel}")
+        # Unveränderte Datendateien bleiben (liegen nicht in work)
+        for meta in state["data"].values():
+            if meta["path"] not in want:
+                if meta["path"] not in have:
+                    raise Error(f"{meta['path']}: weder neu geladen noch im Spiegel")
+                want[meta["path"]] = have[meta["path"]][1]
+        add = set(want.values()) - {v[1] for v in have.values()}
+        remove = {v[1] for v in have.values()} - set(want.values())
+        repo = pulp.modify(repo, add, remove)
+    log(f"{repo['name']}: Version {version_number(repo['latest_version_href'])}, "
+        f"{len(add)} neu, {len(remove)} entfernt")
+    output(hub_changed="true", hub_version=version_number(repo["latest_version_href"]))
+    return 0
+
+
+def cmd_build(args):
+    previous = json.loads(Path(args.previous).read_text()) if args.previous else {}
+    build(args.directory, args.mirror_url.rstrip("/"), previous, args.upstream)
+    return 0
+
+
+def cmd_status(pulp, args):
+    repo = pulp.repo(os.environ.get("HUB_REPOSITORY", REPOSITORY))
+    versions = pulp.all(f"{repo['pulp_href']}versions/?fields=pulp_href,number,pulp_created")
+    log(f"{repo['name']}: neueste Version {version_number(repo['latest_version_href'])}")
+    for v in sorted(versions, key=lambda v: v["number"]):
+        log(f"  {v['number']:>4}  {v['pulp_created'][:19]}")
+    state = published_state(pulp, repo)
+    if state:
+        log(f"veröffentlicht: Hub-Stand {state.get('synced')}, Spiegel {state.get('mirror_url')}, "
+            f"{len(state.get('data', {}))} Datendateien")
+    return 0
+
+
+def cmd_rollback(pulp, args):
+    repo = pulp.repo(os.environ.get("HUB_REPOSITORY", REPOSITORY))
+    base = f"{repo['pulp_href']}versions/{args.version}/"
+    pulp.get(base)
+    repo = pulp.modify(repo, [], [], base_version=base)
+    log(f"{repo['name']}: Inhalt von Version {args.version} ist jetzt Version "
+        f"{version_number(repo['latest_version_href'])}")
+    output(hub_changed="true", hub_version=version_number(repo["latest_version_href"]))
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="havora-hub-mirror", description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("sync", help="Hub → Pulp")
+    p.add_argument("--force", action="store_true", help="auch ohne Änderung neue Version")
+    p = sub.add_parser("build", help="Spiegelstand in ein Verzeichnis (ohne Pulp)")
+    p.add_argument("directory")
+    p.add_argument("--mirror-url", required=True, help="Adresse, unter der Server den Spiegel erreichen")
+    p.add_argument("--previous", help="letzter havora-hub.json")
+    p.add_argument("--upstream", default=UPSTREAM)
+    sub.add_parser("status", help="Versionen und Hub-Stand")
+    p = sub.add_parser("rollback", help="frühere Version wieder zur neuesten machen")
+    p.add_argument("version", type=int)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "build":
+            return cmd_build(args)
+        pulp = Pulp()
+        return {"sync": cmd_sync, "status": cmd_status, "rollback": cmd_rollback}[args.command](pulp, args)
+    except Error as e:
+        print(f"Fehler: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

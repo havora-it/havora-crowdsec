@@ -10,6 +10,7 @@
 #   Standard: share/keyrings/havora-thirdparty.asc dieses Repos
 #   CROWDSEC_APT_URI: Spiegel (Standard: …/havora/thirdparty-stable;
 #     Testserver: …/havora/thirdparty-testing)
+#   CROWDSEC_HUB_URL: Hub-Spiegel (crowdsec.hub_url; Standard upstream)
 set -eu
 here=$(dirname "$0")
 key=${1:-$here/../share/keyrings/havora-thirdparty.asc}
@@ -62,12 +63,26 @@ Unattended-Upgrade::Origins-Pattern {
 U
 # Fester Hub-Zweig schon für das postinst der ersten Installation
 # (crowdsec.version_check: false): sonst fragt cscli version.crowdsec.net,
-# bevor havora apply config.yaml.local schreibt (gleicher Inhalt dort)
+# bevor havora apply config.yaml.local schreibt (gleicher Inhalt dort).
+# CROWDSEC_HUB_URL (crowdsec.hub_url): Hub aus dem Spiegel von Spille IT;
+# das postinst ruft cscli hub update/upgrade und setup unattended unter set -e
+# und scheitert ohne erreichbaren Hub
+hub=${CROWDSEC_HUB_URL:-upstream}
+case $hub in
+upstream) ;;
+http://* | https://*) hub=${hub%/} ;;
+*) echo "CROWDSEC_HUB_URL=$hub: Adresse oder upstream erwartet" >&2; exit 1 ;;
+esac
 if [ ! -e /etc/crowdsec/config.yaml.local ]; then
 	install -d /etc/crowdsec
-	printf 'cscli:\n  hub_branch: master\n' >/etc/crowdsec/config.yaml.local
+	{
+		printf 'cscli:\n  hub_branch: master\n'
+		if [ "$hub" != upstream ]; then
+			printf '  __hub_url_template__: "%s/%%s/%%s"\n' "$hub"
+		fi
+	} >/etc/crowdsec/config.yaml.local
 fi
 # Ohne Vorbelegung meldet das postinst die Maschine sofort bei der Central
 # API an (Vorgabe crowdsec/capi=true)
 printf '%s\n' "crowdsec crowdsec/lapi boolean true" "crowdsec crowdsec/capi boolean false" | debconf-set-selections
-echo "CrowdSec-Paketquelle: $uri"
+echo "CrowdSec-Paketquelle: $uri, Hub: $hub"
