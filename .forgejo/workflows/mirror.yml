@@ -1,4 +1,5 @@
-# Spiegel für crowdsec und crowdsec-firewall-bouncer-nftables (ADR 0023):
+# Spiegel für crowdsec und crowdsec-firewall-bouncer-nftables (ADR 0023)
+# und den CrowdSec-Hub (mirror/havora-hub-mirror):
 # nachts packagecloud → Pulp-Kanal testing, bei neuer Version E2E-Prüfung
 # gegen testing, bei Erfolg testing → stable. Kundenserver beziehen stable
 # (crowdsec.apt.uri), unattended-upgrades installiert neue Versionen.
@@ -23,11 +24,18 @@ on:
         description: "E2E auch ohne neue Version"
         type: boolean
         default: false
+      hub_force:
+        description: "Hub: neue Version auch ohne Änderung"
+        type: boolean
+        default: false
 
 jobs:
   spiegel:
     runs-on: debian-13
     steps:
+      # Ohne setup-distro fehlt node für actions/checkout (scheiterte so
+      # jede Nacht seit 2026-10-30)
+      - uses: https://code.bashclub.org/bashclub/ci-tools/setup-distro@v1
       - name: Werkzeuge
         run: |
           apt-get update -qq
@@ -82,3 +90,16 @@ jobs:
       - name: Ohne Freigabe
         if: steps.sync.outputs.changed == 'true' && steps.e2e.outputs.ok != 'true' && !inputs.freigabe
         run: echo "::warning::Neue Version in testing (${{ steps.sync.outputs.testing }}), stable bleibt (${{ steps.sync.outputs.stable }}) – E2E nicht gelaufen oder gescheitert"
+      # Hub (kein apt-Paket): Index mit Inhalten und Datendateien nach Pulp
+      # havora-hub-testing (Distribution havora/testing-hub, nur intern),
+      # unabhängig vom Paketspiegel
+      - name: CrowdSec-Hub → havora/testing-hub
+        id: hub
+        # auch wenn der Paketspiegel scheitert
+        if: always() && steps.zugang.outputs.ok == 'true'
+        env:
+          PULP_URL: ${{ secrets.PULP_URL }}
+          PULP_USER: ${{ secrets.PULP_USER }}
+          PULP_PASSWORD: ${{ secrets.PULP_PASSWORD }}
+          HUB_MIRROR_URL: http://192.168.221.6:8080/pulp/content/havora/testing-hub
+        run: python3 mirror/havora-hub-mirror sync ${{ inputs.hub_force && '--force' || '' }}
