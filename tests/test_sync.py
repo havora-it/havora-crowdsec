@@ -10,7 +10,7 @@ def settings_from(hc, render, make_config, **crowdsec):
 
 def resolver(entry):
     table = {"198.51.100.5:51820": ["198.51.100.5"], "http://tang.example.org": ["203.0.113.30"],
-             "monitor.example.org": ["203.0.113.40", "2001:db8::40"], "backup.example.org": ["203.0.113.50"]}
+             "backup.example.org": ["203.0.113.50", "2001:db8::50"]}
     return table[entry["value"]]
 
 
@@ -20,7 +20,7 @@ def test_allowlist_soll(hc, render, make_config):
     assert complete
     assert sorted(wanted) == sorted([
         "10.77.0.0/24", "10.77.0.10", "10.77.0.20", "192.168.10.0/24", "198.51.100.20", "2001:db8:5::/48",
-        "198.51.100.5", "203.0.113.30", "203.0.113.40", "2001:db8::40", "203.0.113.50"])
+        "198.51.100.5", "203.0.113.30", "203.0.113.50", "2001:db8::50"])
     assert wanted["10.77.0.0/24"] == "WireGuard-Netz"
     assert wanted["198.51.100.20"] == "crowdsec.allowlist"
 

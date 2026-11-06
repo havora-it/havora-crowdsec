@@ -66,7 +66,9 @@ Oneshot `havora-crowdsec-sync.service`, den `apply` bei Änderungen an `havora.j
 
 ### Allowlist (Aussperrschutz)
 
-Automatisch: WireGuard-Netz, `allowed_ips` aller Peers, deren öffentliche Endpunkte, `access.internal_networks`, Tang-Server, Checkmk-Server, Replikationsziel; dazu `crowdsec.allowlist` (z. B. die feste IP des Büros: Fehlanmeldungen mehrerer Mitarbeiter hinter einer NAT-Adresse sperrten sonst das ganze Büro aus). Namen löst `sync` bei jedem Lauf auf; ist einer nicht auflösbar, wird nichts entfernt. Adressen der Allowlist sperrt weder ein Szenario noch eine Liste noch `cscli decisions add`. Private Adressen verwirft schon der Parser `crowdsecurity/whitelists`.
+Automatisch: WireGuard-Netz, `allowed_ips` aller Peers, deren öffentliche Endpunkte, `access.internal_networks`, Tang-Server, Replikationsziel; dazu `crowdsec.allowlist` (z. B. die feste IP des Büros: Fehlanmeldungen mehrerer Mitarbeiter hinter einer NAT-Adresse sperrten sonst das ganze Büro aus). Namen löst `sync` bei jedem Lauf auf; ist einer nicht auflösbar, wird nichts entfernt. Adressen der Allowlist sperrt weder ein Szenario noch eine Liste noch `cscli decisions add`. Private Adressen verwirft schon der Parser `crowdsecurity/whitelists`.
+
+Den Checkmk-Server nimmt die Allowlist ab 0.3.0 nicht mehr automatisch auf: havora-core (ab 0.71.0) ignoriert `monitoring.checkmk`, den Push-Agent rollt der Dienstleister per Tactical RMM aus. Bei Bedarf den Server in `crowdsec.allowlist` eintragen (der Push-Agent baut nur ausgehende SSH-Verbindungen auf).
 
 **Notzugang** über die Konsole des Anbieters: `cscli decisions delete --all` bzw. `systemctl stop crowdsec-firewall-bouncer` (entfernt die Tabellen).
 
