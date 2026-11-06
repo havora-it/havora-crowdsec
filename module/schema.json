@@ -41,7 +41,7 @@
           "type": "array",
           "uniqueItems": true,
           "default": [],
-          "description": "Adressen und Netze, die nie gesperrt werden, zusätzlich zu WireGuard, den Peers, access.internal_networks, Tang, Checkmk und dem Replikationsziel; z. B. die feste IP des Büros",
+          "description": "Adressen und Netze, die nie gesperrt werden, zusätzlich zu WireGuard, den Peers, access.internal_networks, Tang und dem Replikationsziel; z. B. die feste IP des Büros oder der Checkmk-Server",
           "items": {
             "type": "string",
             "pattern": "^[0-9A-Fa-f.:]+(/[0-9]{1,3})?$"

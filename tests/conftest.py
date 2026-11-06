@@ -129,7 +129,6 @@ def base_config():
         },
         "storage": {"pool": "rpool", "encryption": {"method": "tang-sss", "tang": {
             "threshold": 1, "servers": [{"url": "http://tang.example.org", "thp": "abc"}]}}},
-        "monitoring": {"checkmk": {"server": "monitor.example.org", "site": "kunden"}},
         "backup": {"zsync": {"enabled": True, "target": "backup.example.org", "target_dataset": "x"}},
         "modules": {"optional": []},
     }

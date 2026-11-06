@@ -31,10 +31,6 @@
     {%- set ns.hosts = ns.hosts + [{"value": server.url, "kind": "url", "comment": "Tang-Server"}] -%}
   {%- endfor -%}
 {%- endif -%}
-{%- set checkmk = config.get("monitoring", {}).get("checkmk") -%}
-{%- if checkmk -%}
-  {%- set ns.hosts = ns.hosts + [{"value": checkmk.server, "kind": "host", "comment": "Checkmk-Server"}] -%}
-{%- endif -%}
 {%- set zsync = config.get("backup", {}).get("zsync", {}) -%}
 {%- if zsync.get("enabled") and zsync.get("target") -%}
   {%- set ns.hosts = ns.hosts + [{"value": zsync.target, "kind": "host", "comment": "Replikationsziel"}] -%}

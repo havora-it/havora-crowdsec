@@ -1,3 +1,12 @@
+havora-crowdsec (0.3.0) unstable; urgency=medium
+
+  * Allowlist ohne Checkmk-Server aus monitoring.checkmk: havora-core
+    0.71.0 ignoriert den Abschnitt (klassische Checkmk-Anbindung entfällt,
+    den Push-Agent rollt der Dienstleister per Tactical RMM aus). Bei Bedarf
+    den Checkmk-Server in crowdsec.allowlist eintragen.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 06 Nov 2026 23:00:00 +0100
+
 havora-crowdsec (0.2.4) unstable; urgency=medium
 
   * crowdsec.hub_url: Hub (Index, Inhalte, Datendateien) aus dem Spiegel von

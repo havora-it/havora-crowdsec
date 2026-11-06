@@ -226,12 +226,12 @@ def test_einstellungen(render, make_config):
     assert values == ["10.77.0.0/24", "10.77.0.10/32", "10.77.0.20/32", "192.168.10.0/24", "198.51.100.20"]
     kinds = [(h["kind"], h["value"]) for h in data["allowlist"]["hosts"]]
     assert kinds == [("endpoint", "198.51.100.5:51820"), ("url", "http://tang.example.org"),
-                     ("host", "monitor.example.org"), ("host", "backup.example.org")]
+                     ("host", "backup.example.org")]
 
 
 def test_einstellungen_ohne_optionale_abschnitte(render, make_config):
     config = make_config()
-    del config["monitoring"], config["backup"]
+    del config["backup"]
     config["storage"]["encryption"] = {"method": "keyfile"}
     data = json.loads(render("havora.json.j2", config))
     assert [h["kind"] for h in data["allowlist"]["hosts"]] == ["endpoint"]
