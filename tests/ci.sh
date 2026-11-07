@@ -17,10 +17,12 @@ python3 -m pytest -q -p no:cacheprovider tests
 dpkg-buildpackage -us -uc -b >/dev/null
 lintian --fail-on error,warning ../havora-crowdsec_*.deb
 
-# Platzhalter für havora-core, havora-host und havora-firewall (eigene Repos)
+# Platzhalter für havora-core, havora-host und havora-firewall (eigene Repos);
+# Version ist die Mindestversion aus debian/control (sonst 0.5.0)
 for p in havora-core havora-host havora-firewall; do
+	v=$(sed -n "s/.*$p (>= \([^)]*\)).*/\1/p" debian/control | head -n1)
 	mkdir -p /tmp/$p/DEBIAN
-	printf "Package: %s\nVersion: 0.5.0\nArchitecture: all\nMaintainer: Test <test@example.org>\nDescription: Platzhalter\n" $p > /tmp/$p/DEBIAN/control
+	printf "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: Test <test@example.org>\nDescription: Platzhalter\n" $p "${v:-0.5.0}" > /tmp/$p/DEBIAN/control
 	dpkg-deb -b /tmp/$p /tmp/$p.deb >/dev/null
 done
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-host.deb /tmp/havora-firewall.deb >/dev/null
