@@ -2,7 +2,7 @@
 Description=Havora Workspace: CrowdSec abgleichen (Allowlist, Bouncer, Hub)
 Documentation=man:havora-crowdsec(8)
 # Läuft auch, während die Engine nach der Paketinstallation noch neu startet
-After=havora-unlock.service crowdsec.service network-online.target
+After=havora-unlock.service crowdsec.service network-online.target havora-data-unlocked.target
 Wants=network-online.target
 ConditionPathIsMountPoint=/srv/hv/crowdsec
 
@@ -14,4 +14,6 @@ ExecStart=/usr/sbin/havora-crowdsec sync
 TimeoutStartSec=300
 
 [Install]
-WantedBy=multi-user.target
+# Nach dem Entsperren der Daten, auch nach einem späteren
+# Wiederholungsversuch (havora-core 0.80.0, ADR 0005 Nachtrag 2026-11-07)
+WantedBy=havora-data-unlocked.target
