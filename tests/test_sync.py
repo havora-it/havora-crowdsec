@@ -167,3 +167,45 @@ def test_hub_txt_fehlerhaft(hc, tmp_path):
     (modules / "hub.txt").write_text("crowdsecurity/linux\n")
     with pytest.raises(hc.Error, match="typ"):
         hc.hub_wanted()
+
+
+def _hub_fail(hc, monkeypatch, messages):
+    """cscli scheitert nacheinander mit den Meldungen, danach gelingt es."""
+    calls = []
+
+    def cscli(*args, check=True):
+        calls.append(args)
+        if len(calls) <= len(messages):
+            raise hc.Error(messages[len(calls) - 1])
+        return None
+
+    monkeypatch.setattr(hc, "cscli", cscli)
+    return calls
+
+
+def test_hub_wiederholt_bei_dns_fehler(hc, monkeypatch, capsys):
+    msg = ("cscli hub update …: lookup cdn-hub.crowdsec.net on 127.0.0.53:53: "
+           "server misbehaving")
+    calls = _hub_fail(hc, monkeypatch, [msg, msg])
+    waits = []
+    hc.hub_cscli("hub", "update", sleep=waits.append)
+    assert len(calls) == 3
+    assert waits == [5, 10]
+    assert "neuer Versuch" in capsys.readouterr().err
+
+
+def test_hub_gibt_nach_backoff_auf(hc, monkeypatch):
+    msg = "dial tcp: lookup cdn-hub.crowdsec.net: no such host"
+    calls = _hub_fail(hc, monkeypatch, [msg] * 20)
+    waits = []
+    with pytest.raises(hc.Error, match="nicht erreichbar"):
+        hc.hub_cscli("hub", "update", sleep=waits.append)
+    assert len(calls) == len(hc.HUB_BACKOFF) + 1
+    assert 120 <= sum(waits) <= 180
+
+
+def test_hub_anderer_fehler_sofort(hc, monkeypatch):
+    calls = _hub_fail(hc, monkeypatch, ["item crowdsecurity/x not found"])
+    with pytest.raises(hc.Error, match="not found"):
+        hc.hub_cscli("collections", "install", "crowdsecurity/x", sleep=lambda s: None)
+    assert len(calls) == 1

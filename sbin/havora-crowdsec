@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.2"
 ROOT = Path(os.environ.get("HAVORA_CROWDSEC_ROOT", "/"))
 CSCLI = os.environ.get("HAVORA_CROWDSEC_CSCLI", "cscli")
 SYSTEMCTL = os.environ.get("HAVORA_CROWDSEC_SYSTEMCTL", "systemctl")
@@ -625,13 +625,38 @@ def hub_wanted():
     return items
 
 
+# Kurz nach dem Start von unbound liefert DNS zeitweise Fehler ("server
+# misbehaving", ca. 70 s, freehold-crowdsec#13): Hub-Abrufe bei Netz- und
+# DNS-Fehlern begrenzt wiederholen, insgesamt höchstens ca. 2,5 min.
+HUB_BACKOFF = (5, 10, 20, 30, 40, 45)
+NET_ERRORS = re.compile(
+    r"server misbehaving|no such host|temporary failure in name resolution|"
+    r"i/o timeout|timeout|connection refused|connection reset|network is unreachable|"
+    r"no route to host|tls handshake|dial tcp|lookup ", re.I)
+
+
+def hub_cscli(*args, sleep=time.sleep):
+    """cscli für Hub-Abrufe, wiederholt bei DNS-/Netzfehlern mit Backoff."""
+    for attempt, wait in enumerate((*HUB_BACKOFF, None), 1):
+        try:
+            return cscli(*args)
+        except Error as e:
+            if not NET_ERRORS.search(str(e)):
+                raise
+            if wait is None:
+                raise Error(f"CrowdSec-Hub nach {attempt} Versuchen nicht erreichbar "
+                            f"(DNS/Netz): {e}") from e
+            warn(f"Hub nicht erreichbar ({e}), neuer Versuch in {wait} s")
+            sleep(wait)
+
+
 def sync_hub():
     """Fehlende Hub-Einträge installieren (braucht dann das Hub-CDN)."""
     wanted = hub_wanted()
     if not wanted:
         return False
     if not path(HUB_INDEX).is_file():
-        cscli("hub", "update")
+        hub_cscli("hub", "update")
     changed = False
     for kind in HUB_TYPES:
         names = [n for k, n in wanted if k == kind]
@@ -641,7 +666,7 @@ def sync_hub():
         have = {i["name"] for i in installed.get(kind) or [] if i.get("installed", True)}
         missing = [n for n in names if n not in have]
         if missing:
-            cscli(kind, "install", *missing)
+            hub_cscli(kind, "install", *missing)
             log(f"Hub: {kind} {', '.join(missing)} installiert")
             changed = True
     return changed

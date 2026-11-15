@@ -1,3 +1,13 @@
+havora-crowdsec (0.3.2) unstable; urgency=medium
+
+  * havora-crowdsec sync: Hub-Abrufe (cscli hub update, install) bei DNS-
+    und Netzfehlern begrenzt wiederholen (Backoff 5–45 s, insgesamt ca.
+    2,5 min), danach klarer Fehler. Kurz nach dem Start von unbound meldete
+    DNS ca. 70 s lang „server misbehaving“ und das erste havora apply brach
+    ab (freehold-crowdsec#13).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sun, 15 Nov 2026 12:00:00 +0100
+
 havora-crowdsec (0.3.1) unstable; urgency=medium
 
   * Datenabhängige System-Units an havora-data-unlocked.target statt
