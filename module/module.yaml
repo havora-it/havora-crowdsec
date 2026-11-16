@@ -3,7 +3,7 @@
 # crowdsec-firewall-bouncer-nftables), kein Dienstnutzer, kein Container.
 name: crowdsec
 package: havora-crowdsec
-tier: base
+tier: required
 # LAPI-Datenbank (SQLite mit WAL), Stand der Blocklisten. Verschlüsselt und
 # repliziert: IP-Adressen sind personenbezogene Daten.
 datasets:
