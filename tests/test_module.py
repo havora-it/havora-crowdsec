@@ -16,7 +16,7 @@ def meta():
 
 def test_module_yaml(fragment):
     m = meta()
-    assert m["name"] == "crowdsec" and m["package"] == "havora-crowdsec" and m["tier"] == "base"
+    assert m["name"] == "crowdsec" and m["package"] == "havora-crowdsec" and m["tier"] == "required"
     assert "user" not in m, "kein rootless Dienstnutzer (ADR 0023)"
     assert m["datasets"] == [{"name": "crowdsec", "properties": {"recordsize": "16K"}}]
     for entry in m["files"]:
