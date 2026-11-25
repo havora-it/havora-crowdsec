@@ -97,3 +97,18 @@ def test_paketquelle_fehlt_warnt(hc, fake_run, tmp_path, render, make_config):
     bouncer(fake_run, time.time())
     line = hc.status_line()
     assert line.startswith("1 ") and "keine CrowdSec-Updates" in line
+
+
+def test_mounted_bind_mount_im_selben_dateisystem(tmp_path, monkeypatch):
+    """Modus hypervisor (ADR 0043): Bind-Mount im selben Dateisystem zählt wie unter systemd (mountinfo)."""
+    from conftest import load_tool
+    monkeypatch.delenv("HAVORA_CROWDSEC_ROOT", raising=False)
+    module = load_tool()
+    data = tmp_path / "srv/hv/crowdsec"
+    data.mkdir(parents=True)
+    info = tmp_path / "mountinfo"
+    info.write_text("29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n"
+                    f"40 29 8:16 /crowdsec {data} rw,relatime shared:20 - ext4 /dev/sdb rw\n")
+    assert module.mounted(str(data), mountinfo=str(info))
+    info.write_text("29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n")
+    assert not module.mounted(str(data), mountinfo=str(info))

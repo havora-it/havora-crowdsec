@@ -324,8 +324,22 @@ def unit_active(unit):
     return systemctl("is-active", "-q", unit, check=False).returncode == 0
 
 
-def mounted(p):
-    return path(p).is_mount() or os.environ.get("HAVORA_CROWDSEC_ROOT") is not None
+def mounted(p, mountinfo="/proc/self/mountinfo"):
+    """Ist p ein Einhängepunkt? Nach /proc/self/mountinfo wie systemd
+    (ConditionPathIsMountPoint) und mountpoint(1): Path.is_mount() vergleicht
+    nur st_dev und übersieht Bind-Mounts im selben Dateisystem (Modus
+    hypervisor, ADR 0043: Daten-Verzeichnisse auf der Datenplatte)."""
+    if os.environ.get("HAVORA_CROWDSEC_ROOT") is not None:
+        return True
+    if path(p).is_mount():
+        return True
+    target = os.path.realpath(p)
+    try:
+        with open(mountinfo) as f:
+            # Feld 5: Einhängepunkt, Leerzeichen als \040 kodiert
+            return any(line.split()[4].replace("\\040", " ") == target for line in f if len(line.split()) > 4)
+    except OSError:
+        return False
 
 
 # --- Import -------------------------------------------------------------------

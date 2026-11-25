@@ -18,11 +18,13 @@
   {%- set ns.networks = ns.networks + [{"value": value, "comment": "crowdsec.allowlist"}] -%}
 {%- endfor -%}
 {#- Tang nur, wenn Pin tang gewählt (storage.unlock, ADR 0005 Nachtrag 2026-11-04;
-    ältere havora-core ohne facts.unlock: storage.encryption.method) -#}
+    ältere havora-core ohne facts.unlock: storage.encryption.method).
+    Modus hypervisor (ADR 0043): facts.unlock ist None, kein Entsperren,
+    kein Tang -#}
 {%- set enc = config.storage.get("encryption") or {} -%}
 {%- set tang = enc.get("tang") -%}
 {%- if facts.unlock is defined -%}
-  {%- set use_tang = "tang" in facts.unlock.pins -%}
+  {%- set use_tang = facts.unlock is not none and "tang" in facts.unlock.pins -%}
 {%- else -%}
   {%- set use_tang = enc.get("method") == "tang-sss" -%}
 {%- endif -%}
