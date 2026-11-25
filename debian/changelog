@@ -1,3 +1,11 @@
+havora-crowdsec (0.4.1) unstable; urgency=medium
+
+  * havora.json.j2: Modus hypervisor (ADR 0043) – facts.unlock ist dort None;
+    havora apply brach mit "'None' has no attribute 'pins'" ab (E2E havora-ws).
+    Ohne Entsperren kein Tang in der Allowlist.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Wed, 25 Nov 2026 20:10:00 +0100
+
 havora-crowdsec (0.4.0) unstable; urgency=medium
 
   * module.yaml: tier required (Grundsystem, ADR 0045) statt base.

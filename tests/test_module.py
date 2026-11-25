@@ -260,3 +260,13 @@ def test_tang_allowlist_follows_unlock_pins(render, make_config):
     assert hosts(config, {"unlock": {"pins": ["keyfile"]}}) == []
     del config["storage"]["encryption"]
     assert hosts(config, {"unlock": {"pins": ["keyfile"]}}) == []
+
+
+def test_tang_allowlist_hypervisor_mode(render, make_config):
+    """Modus hypervisor (ADR 0043): havora-core setzt facts.unlock = None; kein Fehler, kein Tang.
+
+    Vorher brach havora apply ab: 'None' has no attribute 'pins' (E2E havora-ws 2026-11-25)."""
+    config = make_config()
+    config["storage"] = {"mode": "hypervisor", "pool": "rpool"}
+    data = json.loads(render("havora.json.j2", config, facts={"unlock": None}))
+    assert [h for h in data["allowlist"]["hosts"] if h["kind"] == "url"] == []
