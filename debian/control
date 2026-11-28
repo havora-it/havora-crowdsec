@@ -22,7 +22,8 @@ Depends: crowdsec (>= 1.8),
 Description: Havora Workspace – CrowdSec (Engine, LAPI, nftables-Bouncer)
  Modul crowdsec für havora (ADR 0004, ADR 0023): CrowdSec-Engine mit
  eigener Local API auf 127.0.0.1:8180, Datenbank im verschlüsselten Dataset
- <pool>/hv/crowdsec, nftables-Bouncer mit eigenen Tabellen vor inet host,
+ <pool>/hv/crowdsec, nftables-Bouncer mit eigener Tabelle vor inet host
+ (WireGuard-Port nie gesperrt),
  Allowlist aus WireGuard, internen Netzen und der Antwortdatei, freie
  Blocklisten (Spamhaus DROP) per Timer. Central API und Console bleiben
  ohne ausdrückliche Einstellung aus.

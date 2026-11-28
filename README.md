@@ -2,7 +2,7 @@
 
 Repo `freehold-crowdsec` (interner Codename, siehe `freehold-docs/architektur/repos.md`).
 
-CrowdSec-Grundstufe von Havora Workspace nach ADR 0004 und ADR 0023 (Meilenstein M1): Engine und Local API nativ, nftables-Bouncer mit eigenen Tabellen, Allowlist gegen Aussperren, freie Blocklisten. Basismodul `crowdsec` für `havora`.
+CrowdSec-Grundstufe von Havora Workspace nach ADR 0004 und ADR 0023 (Meilenstein M1): Engine und Local API nativ, nftables-Bouncer mit eigener Tabelle (WireGuard-Port nie gesperrt), Allowlist gegen Aussperren, freie Blocklisten. Basismodul `crowdsec` für `havora`.
 
 Stand 0.2.0. Noch offen bzw. folgt:
 - **debconf-Vorbelegung** `crowdsec/capi=false` und die Paketquelle gehören in den Installer (`havora-iso`) bzw. vor die erste Installation (`upstream/apt-source.sh` zeigt, was nötig ist). Ohne Vorbelegung meldet das postinst des Upstream-Pakets die Maschine sofort bei der Central API an. `havora-crowdsec sync` leert die Zugangsdaten danach und warnt; genutzt werden sie ohnehin nicht (`config.yaml.local`).
@@ -48,9 +48,10 @@ Hub-Inhalte (Community-Parser und -Szenarien, MIT) kommen nach Vorgabe (`crowdse
 
 Aktiviert: `crowdsec.service`, `havora-crowdsec-sync.service`, `crowdsec-firewall-bouncer.service`, `havora-crowdsec-import.timer`, `crowdsec-hubupdate.timer`. Kein Firewall-Snippet: Nichts ist öffentlich oder intern erreichbar.
 
-- **Tabellen:** Der Bouncer legt `ip crowdsec` und `ip6 crowdsec6` an (Hooks `input` und `forward`, Priorität −10, also vor `inet host`). `havora-firewall reload` ersetzt nur `inet host`, der Bouncer nur seine eigenen.
+- **Tabelle (ab 0.5.0):** `inet havora-crowdsec` aus `/etc/havora/crowdsec/bouncer.nft` (Hooks `input` und `forward`, Priorität −10, also vor `inet host`). Der Bouncer läuft im Modus `set-only` und füllt nur die Sets `crowdsec-blacklists` und `crowdsec6-blacklists`; Tabelle und Regeln lädt `ExecStartPre` des Bouncers bei jedem Start neu (danach trägt er alle Sperren wieder ein). `havora-firewall reload` ersetzt nur `inet host`. Bis 0.4 legte der Bouncer eigene Tabellen `ip crowdsec`/`ip6 crowdsec6` an; `bouncer.nft` löscht sie.
+- **WireGuard-Port nie gesperrt:** In `inet havora-crowdsec` steht vor den Sperren `udp dport @exempt_udp accept` mit `access.wireguard.listen_port`. Ein `accept` beendet nur diese Kette, `inet host` entscheidet danach wie immer. So sperrt ein Fehlalarm nie den VPN-Zugang; WireGuard antwortet ohnehin nur auf Pakete mit gültigem Schlüssel. Eine Regel in `inet host` hätte nicht gereicht: Jede Basiskette entscheidet für sich, ein `drop` des Bouncers gilt unabhängig von einem `accept` anderswo.
 - **Bouncer erst nach apply:** Das Paket liefert `/usr/lib/systemd/system/crowdsec-firewall-bouncer.service.d/havora-wait-apply.conf` mit `ConditionPathExists=` auf das Overlay. Bis zum ersten `havora apply` bleibt der Bouncer ohne Fehler angehalten statt alle 10 s mit „access forbidden“ neu zu starten; apply schreibt das Overlay, trägt den Schlüssel ein (sync) und startet ihn.
-- **Prüfung der Bouncer-Konfiguration:** `havora apply` prüft das Overlay mit `unshare --net crowdsec-firewall-bouncer … -t` in einem eigenen Netz-Namespace. `-t` legt die Tabellen an und löscht sie beim Beenden; im Netz des Hosts träfe das die Tabellen des laufenden Bouncers.
+- **Prüfung der Bouncer-Konfiguration:** `havora apply` prüft `bouncer.nft` mit `unshare --net nft -f …` und das Overlay mit `unshare --net sh -c 'nft -f … && crowdsec-firewall-bouncer … -t'` in einem eigenen Netz-Namespace. `-t` braucht im Modus `set-only` die Tabelle und leert beim Beenden ihre Sets; im Netz des Hosts träfe das die Sperren des laufenden Bouncers.
 - **Entsperren:** Engine und Bouncer starten nur mit eingehängtem `/srv/hv/crowdsec` und nach `havora-unlock.service`. War Tang beim Boot nicht erreichbar, startet `havora-unlock` sie nach dem Entsperren (`ExecStartPost`).
 - **Härtung:** Die Engine läuft als root (Journal aller Dienstnutzer), mit `ProtectSystem=strict`, `NoNewPrivileges`, `PrivateTmp`, `PrivateDevices`, `RestrictAddressFamilies` u. a., `MemoryHigh=192M`/`MemoryMax=384M` (gemessen: ~115 MB mit 1 850 Decisions). Bouncer nur mit `CAP_NET_ADMIN`, `MemoryMax=128M` (~12 MB).
 
@@ -70,7 +71,17 @@ Automatisch: WireGuard-Netz, `allowed_ips` aller Peers, deren öffentliche Endpu
 
 Den Checkmk-Server nimmt die Allowlist ab 0.3.0 nicht mehr automatisch auf: havora-core (ab 0.71.0) ignoriert `monitoring.checkmk`, den Push-Agent rollt der Dienstleister per Tactical RMM aus. Bei Bedarf den Server in `crowdsec.allowlist` eintragen (der Push-Agent baut nur ausgehende SSH-Verbindungen auf).
 
-**Notzugang** über die Konsole des Anbieters: `cscli decisions delete --all` bzw. `systemctl stop crowdsec-firewall-bouncer` (entfernt die Tabellen).
+**Pflegen (ab 0.5.0):** `havora crowdsec allow list|add|remove` (= `havora-crowdsec allow …`, ADR 0036) bzw. die Seite „Firewall“ in havora-admin. Einträge sind Adressen oder Netze (CIDR), wahlweise mit Kommentar:
+
+```
+havora crowdsec allow add 198.51.100.20 --comment "Büro Hauptstraße"
+havora crowdsec allow remove 198.51.100.20
+havora crowdsec allow list            # mit automatischen Ausnahmen und nie gesperrten Ports
+```
+
+`add` schreibt über `havora.module_api` (Prüfung, Sperre und Revision nach ADR 0041, Verlauf der Antwortdatei), hebt bestehende Sperren gleich auf (`cscli decisions delete -i …` bzw. `-r … [--contained]`) und ruft `havora apply` auf (`--no-apply`: nur schreiben). Auch `sync` hebt beim Eintragen in die Allowlist bestehende Sperren auf: Die Allowlist der LAPI verhindert nur neue. Abgewiesen werden ungültige Adressen, Loopback, Multicast und Netze kürzer als /8 bzw. /16 (IPv6), also auch `0.0.0.0/0`; ab kürzer als /24 bzw. /48 gibt es einen Warnhinweis. Dieselbe Prüfung läuft in `havora validate` (`module/scripts/check-allowlist` → `havora-crowdsec allow check`). Automatische Ausnahmen lassen sich nicht entfernen. Exit-Codes: 0, 1 ungültig, 4 Antwortdatei inzwischen geändert, 5 apply läuft.
+
+**Notzugang** über die Konsole des Anbieters: `cscli decisions delete --all` bzw. `systemctl stop crowdsec-firewall-bouncer` (leert die Sets). Über WireGuard bleibt der Server auch bei einer Fehlsperre erreichbar.
 
 ### Blocklisten
 
@@ -79,7 +90,7 @@ Den Checkmk-Server nimmt die Allowlist ab 0.3.0 nicht mehr automatisch auf: havo
 - Netze kürzer als /8 bzw. /19 (IPv6),
 - alles, was die Allowlist berührt (Netze aus `havora.json`; Namen prüft die LAPI).
 
-Die Bouncer-Kette liegt vor `iifname "lo" accept` von `inet host`; ein Eintrag wie `127.0.0.0/8` sperrte Loopback, WireGuard und das LAN.
+Die Bouncer-Kette liegt vor `inet host`; ein Eintrag wie `10.0.0.0/8` sperrte WireGuard und das LAN (Loopback lässt `inet havora-crowdsec` seit 0.5.0 selbst durch).
 
 **Ohne Lücke, ohne Doppelte:** Decisions tragen das Szenario `havora-list:<liste>:<a|b>`. Ein neuer Stand kommt unter der anderen Generation hinzu, danach wird die alte gelöscht. Die LAPI meldet dem Bouncer eine gelöschte Decision nicht, solange für dieselbe Adresse eine andere gilt; in der Sandbox geprüft, das nft-Set blieb durchgehend vollständig. Schlägt ein Abruf fehl oder ist die Liste leer, bleiben die bisherigen Decisions bis zum Ablauf (`duration` ≥ 2 × `interval`, sonst lehnt `sync` die Liste ab). Stand je Liste mit Zeit, Anzahl, verworfenen Einträgen und Copyright-Zeile: `/srv/hv/crowdsec/lists/<liste>.json`.
 

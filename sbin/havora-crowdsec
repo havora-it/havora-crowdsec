@@ -9,6 +9,8 @@
   enroll   von Hand: Anmeldung an der Central API (crowdsec.central_api:
            true), mit --console zusätzlich an der Console
   status   Checkmk-Local-Check "Havora CrowdSec"
+  allow    crowdsec.allowlist der Antwortdatei zeigen bzw. ändern (list, add,
+           remove; dann havora apply), auch als havora crowdsec allow …
 
 Nur Standardbibliothek. Pfade lassen sich für Tests mit HAVORA_CROWDSEC_ROOT
 verschieben, cscli und systemctl mit HAVORA_CROWDSEC_CSCLI bzw.
@@ -34,7 +36,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.3.2"
+VERSION = "0.5.0"
 ROOT = Path(os.environ.get("HAVORA_CROWDSEC_ROOT", "/"))
 CSCLI = os.environ.get("HAVORA_CROWDSEC_CSCLI", "cscli")
 SYSTEMCTL = os.environ.get("HAVORA_CROWDSEC_SYSTEMCTL", "systemctl")
@@ -60,6 +62,7 @@ RESERVED = [ipaddress.ip_network(n) for n in (
     "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3",
     "::/128", "::1/128", "::ffff:0:0/96", "fe80::/10", "fc00::/7", "ff00::/8")]
 MIN_PREFIX = {4: 8, 6: 19}        # kürzere Präfixe (riesige Netze) nie
+LIFT_TIMEOUT = 30                 # Sekunden je cscli decisions delete (Sperren aufheben)
 
 
 class Error(Exception):
@@ -293,11 +296,13 @@ def fetch(spec, state):
 
 # --- cscli und systemctl ------------------------------------------------------
 
-def run(argv, check=True, input=None):
+def run(argv, check=True, input=None, timeout=None):
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, input=input)
+        result = subprocess.run(argv, capture_output=True, text=True, input=input, timeout=timeout)
     except OSError as e:
         raise Error(f"{argv[0]}: {e.strerror}") from e
+    except subprocess.TimeoutExpired as e:
+        raise Error(f"{' '.join(argv[:3])} …: keine Antwort nach {timeout} s") from e
     if check and result.returncode != 0:
         detail = (result.stderr or result.stdout).strip().splitlines()
         raise Error(f"{' '.join(argv[:3])} …: {detail[-1] if detail else f'Exit-Code {result.returncode}'}")
@@ -547,11 +552,44 @@ def sync_allowlist(settings, resolver=resolve):
     remove = sorted(have - set(wanted)) if complete else []
     for value in add:
         cscli("allowlists", "add", ALLOWLIST, value, "-d", wanted[value] or "havora")
+        # Die Allowlist verhindert nur neue Sperren; bestehende aufheben
+        lifted = lift_bans(value)
+        if lifted:
+            log(f"Allowlist {ALLOWLIST}: {lifted} bestehende Sperre(n) für {value} aufgehoben")
     if remove:
         cscli("allowlists", "remove", ALLOWLIST, *remove)
     if add or remove:
         log(f"Allowlist {ALLOWLIST}: {len(add)} hinzu, {len(remove)} entfernt, {len(wanted)} Einträge")
     return bool(add or remove)
+
+
+def lift_bans(value):
+    """Bestehende Sperren für eine Adresse bzw. ein Netz löschen; Zahl der gelöschten.
+
+    Adresse: Sperren dieser Adresse und Bereiche, die sie enthalten. Netz:
+    der Bereich selbst und alles darin (--contained). Fehler (LAPI nicht
+    erreichbar) zählen als 0 mit Warnung: Die Allowlist wirkt trotzdem.
+    """
+    net = ipaddress.ip_network(value, strict=False)
+    if net.prefixlen == net.max_prefixlen:
+        queries = [("-i", str(net.network_address))]
+    else:
+        queries = [("-r", str(net)), ("-r", str(net), "--contained")]
+    total = 0
+    for query in queries:
+        try:
+            # cscli wiederholt bei nicht erreichbarer LAPI minutenlang
+            result = run([CSCLI, "decisions", "delete", *query], check=False, timeout=LIFT_TIMEOUT)
+        except Error as e:
+            warn(f"Sperren für {value} nicht aufgehoben: {e}")
+            return total
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip().splitlines()
+            warn(f"Sperren für {value} nicht aufgehoben: {detail[-1] if detail else result.returncode}")
+            return total
+        m = re.search(r"([0-9]+) decision\(s\) deleted", (result.stderr or "") + (result.stdout or ""))
+        total += int(m.group(1)) if m else 0
+    return total
 
 
 def sync_acquisition():
@@ -735,6 +773,316 @@ def cmd_sync(args):
     return 0
 
 
+# --- Allowlist der Antwortdatei (havora crowdsec allow …) ----------------------
+
+ANSWERS = "/var/lib/havora/havora.yaml"
+CORE_PATH = os.environ.get("HAVORA_CORE_PATH", "/usr/share/havora-core")
+ALLOW_PATH = ("crowdsec", "allowlist")
+# Kürzere Präfixe weist die Prüfung ab (0.0.0.0/0 hieße: nie etwas sperren),
+# ab ALLOW_WIDE gibt es einen Warnhinweis
+ALLOW_MIN = {4: 8, 6: 16}
+ALLOW_WIDE = {4: 24, 6: 48}
+MAX_COMMENT = 200
+COMMENT_BAD = re.compile(r'[\x00-\x1f\x7f"\\]')
+ORIGIN_TEXT = {"wireguard": "WireGuard-Netz", "wireguard-peer": "WireGuard-Peer",
+               "internal_networks": "access.internal_networks", "tang": "Tang-Server",
+               "zsync": "Replikationsziel"}
+EXIT_INVALID, EXIT_CONFLICT, EXIT_BUSY = 1, 4, 5
+ALLOW_NOTE = ("Allowgelistete Adressen sperrt CrowdSec nie, auch nicht bei einem echten Angriff "
+              "(weder Szenarien noch Blocklisten noch cscli decisions add).")
+
+
+def allow_address(value):
+    """Eintrag prüfen → (Netz als Text, normalisiert; [Warnhinweise]); Error bei Ungültigem."""
+    text = str(value).strip()
+    if not text:
+        raise Error("Adresse fehlt")
+    try:
+        net = ipaddress.ip_network(text, strict=False)
+    except ValueError as e:
+        raise Error(f"{text!r} ist keine IPv4-/IPv6-Adresse und kein Netz in CIDR-Schreibweise "
+                    "(z. B. 198.51.100.20 oder 203.0.113.0/24)") from e
+    if net.prefixlen < ALLOW_MIN[net.version]:
+        raise Error(f"{net} ist zu groß (kürzer als /{ALLOW_MIN[net.version]}): CrowdSec sperrte dann "
+                    "praktisch nichts mehr")
+    if net.network_address.is_unspecified or net.is_multicast:
+        raise Error(f"{net} ist keine Absenderadresse")
+    if net.is_loopback:
+        raise Error(f"{net}: Loopback ist ohnehin nie gesperrt")
+    warnings = []
+    if "/" in text and ipaddress.ip_interface(text).ip != net.network_address:
+        warnings.append(f"{text} hat gesetzte Hostbits; eingetragen als {net}")
+    if net.prefixlen < ALLOW_WIDE[net.version]:
+        warnings.append(f"{net} ist ein sehr großes Netz ({net.num_addresses:,} Adressen); aus diesem Netz "
+                        "sperrt CrowdSec niemanden mehr".replace(",", "."))
+    value = str(net.network_address) if net.prefixlen == net.max_prefixlen else str(net)
+    return value, warnings
+
+
+def allow_comment(value):
+    if value is None:
+        return ""
+    value = str(value).strip()
+    if len(value) > MAX_COMMENT:
+        raise Error(f"Kommentar zu lang (höchstens {MAX_COMMENT} Zeichen)")
+    if COMMENT_BAD.search(value):
+        raise Error("Kommentar darf keine Steuerzeichen, Anführungszeichen oder Backslashes enthalten")
+    return value
+
+
+def allow_item(item):
+    """Eintrag der Antwortdatei (Text oder {address, comment}) → (Adresse roh, Kommentar)."""
+    if isinstance(item, dict):
+        return str(item.get("address", "")), str(item.get("comment") or "")
+    return str(item), ""
+
+
+def _same(item, value):
+    try:
+        return allow_address(allow_item(item)[0])[0] == value
+    except Error:
+        return False
+
+
+def check_allowlist(config):
+    """Meldungen für crowdsec.allowlist der wirksamen Konfiguration (leer: in Ordnung)."""
+    errors, seen = [], {}
+    items = ((config or {}).get("crowdsec") or {}).get("allowlist") or []
+    for n, item in enumerate(items):
+        raw, comment = allow_item(item)
+        try:
+            value, _ = allow_address(raw)
+            allow_comment(comment)
+        except Error as e:
+            errors.append(f"Eintrag {n + 1}: {e}")
+            continue
+        if value in seen:
+            errors.append(f"Eintrag {n + 1}: {value} steht schon in Eintrag {seen[value] + 1}")
+        seen.setdefault(value, n)
+    return errors
+
+
+def _core():
+    """havora.module_api und answers_tx aus havora-core (ADR 0036, 0041)."""
+    if CORE_PATH not in sys.path:
+        sys.path.insert(0, CORE_PATH)
+    try:
+        from havora import answers_tx, module_api
+    except ImportError as e:
+        raise Error(f"havora-core fehlt ({CORE_PATH}): {e}") from e
+    return module_api, answers_tx
+
+
+def applied_settings():
+    try:
+        return json.loads(path(SETTINGS).read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
+
+
+def automatic_entries(settings):
+    """Automatisch ausgenommene Quellen aus havora.json (nur lesend)."""
+    allow = (settings or {}).get("allowlist") or {}
+    result = []
+    for item in allow.get("networks") or []:
+        origin = item.get("origin") or ("allowlist" if item.get("comment") == "crowdsec.allowlist" else "")
+        if origin != "allowlist":
+            result.append({"value": item.get("value"), "comment": item.get("comment", ""), "origin": origin})
+    for item in allow.get("hosts") or []:
+        result.append({"value": item.get("value"), "comment": item.get("comment", ""),
+                       "origin": item.get("origin", item.get("kind", ""))})
+    return result
+
+
+def applied_allowlist(settings):
+    """crowdsec.allowlist im angewendeten Stand: {Adresse: Kommentar}."""
+    result = {}
+    for item in ((settings or {}).get("allowlist") or {}).get("networks") or []:
+        origin = item.get("origin") or ("allowlist" if item.get("comment") == "crowdsec.allowlist" else "")
+        if origin == "allowlist":
+            try:
+                comment = item.get("comment", "")
+                result[allow_address(item["value"])[0]] = "" if comment == "crowdsec.allowlist" else comment
+            except Error:
+                pass
+    return result
+
+
+def covered_by(value, automatic):
+    """Automatische Quelle, die value schon enthält (Text) bzw. None."""
+    net = ipaddress.ip_network(value)
+    for item in automatic:
+        try:
+            other = ipaddress.ip_network(str(item["value"]), strict=False)
+        except ValueError:
+            continue
+        if other.version == net.version and net.subnet_of(other):
+            return f"{item['comment'] or ORIGIN_TEXT.get(item['origin'], item['origin'])} ({other})"
+    return None
+
+
+def allow_document(answers, settings):
+    applied = applied_allowlist(settings)
+    entries = []
+    for item in answers.items(ALLOW_PATH):
+        raw, comment = allow_item(item)
+        try:
+            value, warnings = allow_address(raw)
+        except Error as e:
+            entries.append({"address": raw, "comment": comment, "valid": False, "warnings": [str(e)],
+                            "applied": False})
+            continue
+        entries.append({"address": value, "comment": comment, "valid": True, "warnings": warnings,
+                        "applied": settings is not None and value in applied})
+    ports = (settings or {}).get("exempt_ports") or []
+    return {"schema_version": 1, "entries": entries, "automatic": automatic_entries(settings),
+            "exempt_ports": ports, "applied": settings is not None, "note": ALLOW_NOTE}
+
+
+def _print_json(doc):
+    print(json.dumps(doc, indent=2, ensure_ascii=False))
+
+
+class _stdout_to_stderr:
+    def __enter__(self):
+        self.saved, sys.stdout = sys.stdout, sys.stderr
+
+    def __exit__(self, *exc):
+        sys.stdout = self.saved
+
+
+def cmd_allow(args):
+    if args.allow_action == "check":
+        try:
+            config = json.load(sys.stdin)
+        except json.JSONDecodeError as e:
+            print(f"keine Konfiguration (JSON) auf stdin: {e}")
+            return EXIT_INVALID
+        errors = check_allowlist(config)
+        if errors:
+            print("crowdsec.allowlist: " + "; ".join(errors))
+            return EXIT_INVALID
+        return 0
+    module_api, answers_tx = _core()
+    if hasattr(answers_tx, "set_command"):
+        answers_tx.set_command(f"crowdsec allow {args.allow_action}")
+    try:
+        answers = module_api.open_answers(args.config, args.modules_dir)
+    except answers_tx.Busy as e:
+        return _allow_fail(args, str(e), EXIT_BUSY)
+    settings = applied_settings()
+    if args.allow_action == "list":
+        doc = allow_document(answers, settings)
+        if args.json:
+            _print_json(doc)
+        else:
+            _print_allow(doc)
+        return 0
+    return _allow_change(args, answers, settings, module_api, answers_tx)
+
+
+def _allow_fail(args, message, code, **extra):
+    if args.json:
+        _print_json({"schema_version": 1, "ok": False, "changed": False, "errors": [message], **extra})
+    else:
+        print(f"FEHLER {message}", file=sys.stderr)
+    return code
+
+
+def _allow_change(args, answers, settings, module_api, answers_tx):
+    try:
+        value, warnings = allow_address(args.address)
+        comment = allow_comment(getattr(args, "comment", None))
+    except Error as e:
+        return _allow_fail(args, str(e), EXIT_INVALID)
+    items = answers.items(ALLOW_PATH)
+    index = next((i for i, item in enumerate(items) if _same(item, value)), None)
+    automatic = automatic_entries(settings)
+    doc = {"schema_version": 1, "ok": True, "action": args.allow_action, "address": value, "comment": comment,
+           "warnings": warnings, "changed": False, "lifted": None, "applied": None}
+    if args.allow_action == "add":
+        covered = covered_by(value, automatic)
+        if covered:
+            doc["warnings"].append(f"{value} ist schon automatisch ausgenommen: {covered}")
+        entry = {"address": value, "comment": comment} if comment else value
+        if index is None:
+            answers.add_item(ALLOW_PATH, entry)
+            message = f"{value} in crowdsec.allowlist eingetragen"
+        elif allow_item(items[index])[1] != comment or allow_item(items[index])[0] != value:
+            answers.update_item(ALLOW_PATH, index, entry)
+            message = f"{value}: Eintrag in crowdsec.allowlist geändert"
+        else:
+            message = f"{value} steht schon in crowdsec.allowlist"
+    else:
+        if index is None:
+            covered = covered_by(value, automatic)
+            text = (f"{value} ist automatisch ausgenommen ({covered}) und lässt sich hier nicht entfernen"
+                    if covered else f"{value} steht nicht in crowdsec.allowlist")
+            return _allow_fail(args, text, EXIT_INVALID)
+        doc["comment"] = allow_item(items[index])[1]
+        answers.remove_item(ALLOW_PATH, index)
+        message = f"{value} aus crowdsec.allowlist entfernt"
+    if answers.changed:
+        try:
+            answers.save()
+        except module_api.Invalid as e:
+            return _allow_fail(args, f"Antwortdatei unverändert: {e}", EXIT_INVALID)
+        except answers_tx.Conflict as e:
+            return _allow_fail(args, f"{e}; nichts geschrieben", EXIT_CONFLICT, conflict=True)
+        except answers_tx.Busy as e:
+            return _allow_fail(args, f"{e}; nichts geschrieben", EXIT_BUSY, busy=True)
+        doc["changed"] = True
+    if args.allow_action == "add" and (doc["changed"] or args.lift):
+        # Gleich aufheben, nicht erst mit apply (sync hebt danach noch einmal auf)
+        doc["lifted"] = lift_bans(value)
+    out = (lambda text: print(text, file=sys.stderr)) if args.json else print
+    out(message + ("." if doc["changed"] or "schon" in message else ""))
+    for w in doc["warnings"]:
+        out(f"Hinweis: {w}")
+    if doc["lifted"]:
+        out(f"{doc['lifted']} bestehende Sperre(n) für {value} aufgehoben.")
+    if args.allow_action == "add" and doc["changed"]:
+        out("Hinweis: " + ALLOW_NOTE)
+    code = 0
+    if doc["changed"] and not args.no_apply:
+        with _stdout_to_stderr() if args.json else _nothing():
+            code = answers.apply()
+        doc["applied"] = code in (0, 3)
+        code = 0 if code in (0, 3) else code
+    elif doc["changed"]:
+        out("Wirksam mit havora apply.")
+    if args.json:
+        _print_json(doc)
+    return code
+
+
+class _nothing:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _print_allow(doc):
+    print("crowdsec.allowlist (Antwortdatei):")
+    if not doc["entries"]:
+        print("  (leer)")
+    for e in doc["entries"]:
+        state = "" if e["applied"] else "  [apply ausstehend]"
+        print(f"  {e['address']:<40} {e['comment']}{state}")
+        for w in e["warnings"]:
+            print(f"      Hinweis: {w}")
+    print("Automatisch ausgenommen (nur lesend):")
+    if not doc["applied"]:
+        print("  unbekannt: havora apply ist noch nicht gelaufen")
+    for a in doc["automatic"]:
+        print(f"  {a['value']:<40} {a['comment']}")
+    for p in doc["exempt_ports"]:
+        print(f"Nie gesperrt: Port {p['port']}/{p['proto']} ({p['comment']}) für alle Absender")
+    print(doc["note"])
+
+
 # --- Status -------------------------------------------------------------------
 
 def _age(seconds_):
@@ -882,13 +1230,37 @@ def main(argv=None):
     p.add_argument("--console", metavar="SCHLÜSSEL", help="zusätzlich an der Console (Anmeldeschlüssel)")
     p.add_argument("--name", help="Name der Maschine in der Console")
     sub.add_parser("status", help="Checkmk-Local-Check")
+    p = sub.add_parser("allow", help="crowdsec.allowlist zeigen bzw. ändern (Antwortdatei, dann havora apply)",
+                       description="Adressen und Netze, die CrowdSec nie sperrt (crowdsec.allowlist), zusätzlich "
+                                   "zu den automatisch ausgenommenen (WireGuard, Peers, access.internal_networks, "
+                                   "Tang, Replikationsziel). Auch als havora crowdsec allow …")
+    asub = p.add_subparsers(dest="allow_action", required=True, metavar="AKTION")
+    where = argparse.ArgumentParser(add_help=False)
+    where.add_argument("-c", "--config", default=ANSWERS, help=f"Antwortdatei (Standard: {ANSWERS})")
+    where.add_argument("--modules-dir", default=MODULES_DIR, help=argparse.SUPPRESS)
+    where.add_argument("--json", action="store_true", help="Ergebnis als JSON (für havora-admin)")
+    change = argparse.ArgumentParser(add_help=False)
+    change.add_argument("--no-apply", action="store_true", help="nur die Antwortdatei ändern")
+    asub.add_parser("list", parents=[where], help="Einträge, automatische Ausnahmen, nie gesperrte Ports")
+    a = asub.add_parser("add", parents=[where, change], help="Adresse bzw. Netz eintragen; hebt Sperren gleich auf",
+                        description="Trägt ADRESSE (IPv4/IPv6, Netz in CIDR) in crowdsec.allowlist ein bzw. "
+                                    "ändert den Kommentar, hebt bestehende Sperren dafür gleich auf "
+                                    "(cscli decisions delete) und ruft havora apply auf.")
+    a.add_argument("address", metavar="ADRESSE", help="z. B. 198.51.100.20 oder 203.0.113.0/24")
+    a.add_argument("--comment", help=f"wozu der Eintrag dient (höchstens {MAX_COMMENT} Zeichen)")
+    a.add_argument("--lift", action="store_true", help="Sperren auch aufheben, wenn der Eintrag schon besteht")
+    r = asub.add_parser("remove", parents=[where, change], help="Eintrag entfernen (automatische nicht)")
+    r.add_argument("address", metavar="ADRESSE")
+    asub.add_parser("check", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.command == "allow" and args.allow_action == "check":
+        return cmd_allow(args)       # Prüfung für havora validate, ohne root
     if os.geteuid() != 0 and "HAVORA_CROWDSEC_ROOT" not in os.environ:
         print("havora-crowdsec braucht root", file=sys.stderr)
         return 2
     try:
         return {"sync": cmd_sync, "import": cmd_import, "enroll": cmd_enroll,
-                "status": cmd_status}[args.command](args)
+                "status": cmd_status, "allow": cmd_allow}[args.command](args)
     except Error as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1

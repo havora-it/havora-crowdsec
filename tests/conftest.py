@@ -51,7 +51,7 @@ class FakeRun:
 def fake_run(hc, monkeypatch):
     fake = FakeRun()
 
-    def run(argv, check=True, input=None):
+    def run(argv, check=True, input=None, timeout=None):
         argv = [a for a in argv if a != "--error"]
         fake.calls.append(argv)
         for prefix, rc, stdout in fake.responses:

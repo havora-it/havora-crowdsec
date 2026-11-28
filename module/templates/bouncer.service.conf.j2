@@ -1,10 +1,15 @@
 # Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
-# Eigene Tabellen ip crowdsec / ip6 crowdsec6 (Priorität -10, vor inet host)
+# Tabelle inet havora-crowdsec (Priorität -10, vor inet host) aus bouncer.nft:
+# vor der Prüfung -t des Pakets laden, die im Modus set-only die Tabelle braucht.
+# ExecStartPre= leert die Liste des Pakets; dessen Prüfung kommt danach wieder.
 [Unit]
 After=crowdsec.service
 Requires=crowdsec.service
 
 [Service]
+ExecStartPre=
+ExecStartPre=/usr/sbin/nft -f /etc/havora/crowdsec/bouncer.nft
+ExecStartPre=/usr/bin/crowdsec-firewall-bouncer -c /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml -t
 CapabilityBoundingSet=CAP_NET_ADMIN
 ProtectSystem=strict
 ProtectHome=yes

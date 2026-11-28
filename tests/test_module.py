@@ -150,14 +150,14 @@ def test_bouncer(render, make_config):
 
 
 def test_bouncer_pruefung_eigener_netz_namespace():
-    # -t legt die Tabellen des Bouncers an und löscht sie wieder: nie im Netz
-    # des Hosts, sonst verschwinden die des laufenden Bouncers (bzw. die
-    # Prüfung scheitert, wenn er gerade neu startet)
+    # -t sucht im Modus set-only die Tabelle und leert beim Beenden ihre
+    # Sets: nie im Netz des Hosts, sonst verschwinden die Sperren des
+    # laufenden Bouncers. Im eigenen Namespace erst die Tabelle laden.
     entry = next(e for e in meta()["files"] if e["template"] == "bouncer.yaml.local.j2")
     check = entry["check"]
-    assert check[:2] == ["unshare", "--net"]
-    assert check[2:] == ["crowdsec-firewall-bouncer", "-c",
-                         "/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml", "-t"]
+    assert check[:4] == ["unshare", "--net", "sh", "-c"]
+    assert check[4] == ("nft -f /etc/havora/crowdsec/bouncer.nft && exec crowdsec-firewall-bouncer -c "
+                        "/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml -t")
     assert all(e.get("check", [""])[0] != "crowdsec-firewall-bouncer" for e in meta()["files"])
 
 
