@@ -1,0 +1,52 @@
+# Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
+# Tabelle des nftables-Bouncers (crowdsec-firewall-bouncer im Modus
+# set-only): Die Sets füllt der Bouncer, die Regeln stehen hier. Geladen von
+# ExecStartPre des Bouncers (10-havora.conf), bei jedem Start neu: Die Sets
+# sind danach leer, der Bouncer trägt beim Start alle Sperren wieder ein.
+#
+# Priorität -10: vor inet host (Priorität 0). Ein accept hier beendet nur
+# diese Kette; inet host entscheidet danach wie immer. So gelten Sperren für
+# alle Ports außer den Ausnahmen unten.
+#
+# Ausnahmen: der WireGuard-Port (access.wireguard.listen_port). WireGuard
+# antwortet nur auf Pakete mit gültigem Schlüssel; ein Fehlalarm sperrt so
+# nie den VPN-Zugang, über den sich der Server verwalten lässt.
+{%- set wg_ports = [config.access.wireguard.listen_port] %}
+
+# Alte Tabellen des Bouncers (bis havora-crowdsec 0.4, eigene Tabellen ohne
+# Ausnahmen) und der eigene Stand: anlegen, falls nicht da, dann löschen
+table ip crowdsec {}
+delete table ip crowdsec
+table ip6 crowdsec6 {}
+delete table ip6 crowdsec6
+table inet havora-crowdsec {}
+delete table inet havora-crowdsec
+
+table inet havora-crowdsec {
+	set crowdsec-blacklists {
+		type ipv4_addr
+		flags timeout
+	}
+	set crowdsec6-blacklists {
+		type ipv6_addr
+		flags timeout
+	}
+	set exempt_udp {
+		type inet_service
+		elements = { {{ wg_ports | join(", ") }} }
+	}
+
+	chain input {
+		type filter hook input priority -10; policy accept;
+		iifname "lo" accept
+		udp dport @exempt_udp accept comment "WireGuard: nie sperren"
+		ip saddr @crowdsec-blacklists drop
+		ip6 saddr @crowdsec6-blacklists drop
+	}
+
+	chain forward {
+		type filter hook forward priority -10; policy accept;
+		ip saddr @crowdsec-blacklists drop
+		ip6 saddr @crowdsec6-blacklists drop
+	}
+}

@@ -2,20 +2,25 @@
 {%- set cs = config.crowdsec -%}
 {%- set access = config.access -%}
 {%- set ns = namespace(networks=[], hosts=[], custom=[]) -%}
-{%- set ns.networks = ns.networks + [{"value": access.wireguard.address | network, "comment": "WireGuard-Netz"}] -%}
+{%- set ns.networks = ns.networks + [{"value": access.wireguard.address | network, "comment": "WireGuard-Netz", "origin": "wireguard"}] -%}
 {%- for peer in access.wireguard.peers -%}
   {%- for net in peer.allowed_ips -%}
-    {%- set ns.networks = ns.networks + [{"value": net, "comment": "WireGuard-Peer " ~ peer.name}] -%}
+    {%- set ns.networks = ns.networks + [{"value": net, "comment": "WireGuard-Peer " ~ peer.name, "origin": "wireguard-peer"}] -%}
   {%- endfor -%}
   {%- if peer.endpoint is defined -%}
-    {%- set ns.hosts = ns.hosts + [{"value": peer.endpoint, "kind": "endpoint", "comment": "Endpunkt WireGuard-Peer " ~ peer.name}] -%}
+    {%- set ns.hosts = ns.hosts + [{"value": peer.endpoint, "kind": "endpoint", "comment": "Endpunkt WireGuard-Peer " ~ peer.name, "origin": "wireguard-peer"}] -%}
   {%- endif -%}
 {%- endfor -%}
 {%- for net in access.internal_networks -%}
-  {%- set ns.networks = ns.networks + [{"value": net, "comment": "access.internal_networks"}] -%}
+  {%- set ns.networks = ns.networks + [{"value": net, "comment": "access.internal_networks", "origin": "internal_networks"}] -%}
 {%- endfor -%}
-{%- for value in cs.allowlist -%}
-  {%- set ns.networks = ns.networks + [{"value": value, "comment": "crowdsec.allowlist"}] -%}
+{#- Einträge als Text oder {address, comment} (havora crowdsec allow add) -#}
+{%- for item in cs.allowlist -%}
+  {%- if item is string -%}
+    {%- set ns.networks = ns.networks + [{"value": item, "comment": "crowdsec.allowlist", "origin": "allowlist"}] -%}
+  {%- else -%}
+    {%- set ns.networks = ns.networks + [{"value": item.address, "comment": item.get("comment") or "crowdsec.allowlist", "origin": "allowlist"}] -%}
+  {%- endif -%}
 {%- endfor -%}
 {#- Tang nur, wenn Pin tang gewählt (storage.unlock, ADR 0005 Nachtrag 2026-11-04;
     ältere havora-core ohne facts.unlock: storage.encryption.method).
@@ -30,12 +35,12 @@
 {%- endif -%}
 {%- if use_tang and tang -%}
   {%- for server in tang.servers -%}
-    {%- set ns.hosts = ns.hosts + [{"value": server.url, "kind": "url", "comment": "Tang-Server"}] -%}
+    {%- set ns.hosts = ns.hosts + [{"value": server.url, "kind": "url", "comment": "Tang-Server", "origin": "tang"}] -%}
   {%- endfor -%}
 {%- endif -%}
 {%- set zsync = config.get("backup", {}).get("zsync", {}) -%}
 {%- if zsync.get("enabled") and zsync.get("target") -%}
-  {%- set ns.hosts = ns.hosts + [{"value": zsync.target, "kind": "host", "comment": "Replikationsziel"}] -%}
+  {%- set ns.hosts = ns.hosts + [{"value": zsync.target, "kind": "host", "comment": "Replikationsziel", "origin": "zsync"}] -%}
 {%- endif -%}
 {%- for item in cs.blocklists -%}
   {%- set entry = {"name": item.name, "url": item.url, "format": item.format, "interval": item.interval, "duration": item.duration} -%}
@@ -52,6 +57,7 @@
   "apt_uri": cs.apt.uri,
   "ban_duration": cs.ban_duration,
   "allowlist": {"networks": ns.networks, "hosts": ns.hosts},
+  "exempt_ports": [{"port": access.wireguard.listen_port, "proto": "udp", "comment": "WireGuard"}],
   "default_blocklists": cs.default_blocklists,
   "blocklists": ns.custom,
 } | tojson(indent=2) }}

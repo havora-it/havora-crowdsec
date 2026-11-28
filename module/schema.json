@@ -41,10 +41,31 @@
           "type": "array",
           "uniqueItems": true,
           "default": [],
-          "description": "Adressen und Netze, die nie gesperrt werden, zusätzlich zu WireGuard, den Peers, access.internal_networks, Tang und dem Replikationsziel; z. B. die feste IP des Büros oder der Checkmk-Server",
+          "description": "Adressen und Netze, die CrowdSec nie sperrt, zusätzlich zu WireGuard, den Peers, access.internal_networks, Tang und dem Replikationsziel; z. B. die feste IP des Büros oder der Checkmk-Server. Je Eintrag eine Adresse bzw. ein Netz (CIDR), wahlweise mit Kommentar ({address, comment}). Pflege: havora crowdsec allow add|remove|list bzw. Seite „Firewall“ in havora-admin. Sehr große Netze (kürzer als /8 bzw. /16 bei IPv6) weist die Prüfung ab; eine allowgelistete Adresse wird nie gesperrt, auch nicht bei einem echten Angriff",
           "items": {
-            "type": "string",
-            "pattern": "^[0-9A-Fa-f.:]+(/[0-9]{1,3})?$"
+            "oneOf": [
+              {
+                "$ref": "#/$defs/crowdsec_address"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "address"
+                ],
+                "properties": {
+                  "address": {
+                    "$ref": "#/$defs/crowdsec_address"
+                  },
+                  "comment": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "pattern": "^[^\\x00-\\x1f\\x7f\"\\\\]*$",
+                    "description": "Wozu der Eintrag dient, z. B. Büro Hauptstraße oder Checkmk Spille IT"
+                  }
+                }
+              }
+            ]
           }
         },
         "default_blocklists": {
@@ -184,6 +205,11 @@
           "description": "Bearer-Token, z. B. für die Community-Blockliste"
         }
       }
+    },
+    "crowdsec_address": {
+      "type": "string",
+      "pattern": "^[0-9A-Fa-f.:]+(/[0-9]{1,3})?$",
+      "description": "IPv4- bzw. IPv6-Adresse oder Netz in CIDR-Schreibweise, z. B. 198.51.100.20 oder 2001:db8:1::/48"
     }
   }
 }
