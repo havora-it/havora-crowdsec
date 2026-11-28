@@ -1,3 +1,10 @@
+havora-crowdsec (0.5.1) unstable; urgency=medium
+
+  * Schema: 3 Felder ohne description beschrieben (Feldreferenz im
+    Handbuch und havora answers explain; Lückenbericht der Docs-CI).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sat, 28 Nov 2026 15:30:00 +0100
+
 havora-crowdsec (0.5.0) unstable; urgency=medium
 
   * WireGuard-Port nie sperren (Entscheidung Thorsten 2026-11-28): Der

@@ -115,11 +115,13 @@
               "description": "Adresse des Spiegels (später apt.havora-it.de); …/thirdparty-testing nur für Testserver"
             },
             "suite": {
+              "description": "Suite der Paketquelle; der Spiegel von Spille IT (Pulp) nutzt default",
               "type": "string",
               "pattern": "^[a-z0-9.~+-]+$",
               "default": "default"
             },
             "components": {
+              "description": "Komponenten der Paketquelle (durch Leerzeichen getrennt); der Spiegel von Spille IT nutzt all",
               "type": "string",
               "pattern": "^[a-z0-9 -]+$",
               "default": "all"
@@ -170,6 +172,7 @@
       ],
       "properties": {
         "name": {
+          "description": "Eindeutiger Name der Liste (Kleinbuchstaben, Ziffern, Bindestrich); steht im Grund (reason) der importierten Decisions, z. B. für cscli decisions list",
           "$ref": "#/$defs/label"
         },
         "url": {
