@@ -1,8 +1,22 @@
 # Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
 # Overlay auf crowdsec-firewall-bouncer.yaml des Pakets.
+# set-only: Der Bouncer füllt nur die Sets der Tabelle inet havora-crowdsec
+# (/etc/havora/crowdsec/bouncer.nft, Ausnahme für den WireGuard-Port); Tabelle,
+# Ketten und Regeln legt er nicht selbst an.
 mode: nftables
 api_url: http://127.0.0.1:8180/
 api_key: {{ secret('crowdsec_bouncer_key') }}
 log_mode: stdout
 deny_action: DROP
 deny_log: false
+blacklists_ipv4: crowdsec-blacklists
+blacklists_ipv6: crowdsec6-blacklists
+nftables:
+  ipv4:
+    enabled: true
+    set-only: true
+    table: havora-crowdsec
+  ipv6:
+    enabled: true
+    set-only: true
+    table: havora-crowdsec

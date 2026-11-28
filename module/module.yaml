@@ -73,19 +73,32 @@ files:
     dest: /etc/havora/crowdsec/havora.json
     mode: "0600"
     reload: [havora-crowdsec-sync.service]
+  # Tabelle inet havora-crowdsec mit den Sets des Bouncers (set-only) und
+  # der Ausnahme für den WireGuard-Port; lädt ExecStartPre des Bouncers bei
+  # jedem Start. Geprüft im eigenen Netz-Namespace (lädt sie dort wirklich).
+  - template: bouncer.nft.j2
+    dest: /etc/havora/crowdsec/bouncer.nft
+    check: [unshare, --net, nft, -f, /etc/havora/crowdsec/bouncer.nft]
+    reload: [crowdsec-firewall-bouncer.service]
+    restart: true
   # Erst den Schlüssel in der LAPI eintragen (sync), dann den Bouncer
   # neu starten.
-  # Prüfung in eigenem Netz-Namespace: -t legt die Tabellen ip crowdsec und
-  # ip6 crowdsec6 an und löscht sie beim Beenden wieder. Im Netz des Hosts
-  # entfernte das die Tabellen des laufenden Bouncers, und beim ersten apply
-  # kollidierte es mit dem Bouncer des Pakets, der ohne Schlüssel alle 10 s
-  # neu startet (nftables: failed to flush conn … no such file or directory).
+  # Prüfung in eigenem Netz-Namespace: -t sucht im Modus set-only die Tabelle
+  # inet havora-crowdsec (dort erst geladen) und leert beim Beenden ihre
+  # Sets. Im Netz des Hosts träfe das die Sperren des laufenden Bouncers,
+  # und beim ersten apply kollidierte es mit dem Bouncer des Pakets, der ohne
+  # Schlüssel alle 10 s neu startet.
   - template: bouncer.yaml.local.j2
     dest: /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local
     mode: "0600"
-    check: [unshare, --net, crowdsec-firewall-bouncer, -c, /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml, -t]
+    check: [unshare, --net, sh, -c, "nft -f /etc/havora/crowdsec/bouncer.nft && exec crowdsec-firewall-bouncer -c /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml -t"]
     reload: [havora-crowdsec-sync.service, crowdsec-firewall-bouncer.service]
     restart: true
+# Allowlist (crowdsec.allowlist): gültige Adressen bzw. Netze, keine
+# riesigen Netze (havora-crowdsec allow check)
+checks:
+  - run: scripts/check-allowlist
+    path: crowdsec/allowlist
 enable:
   - crowdsec.service
   - havora-crowdsec-sync.service

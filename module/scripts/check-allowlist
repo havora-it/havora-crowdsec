@@ -1,0 +1,6 @@
+#!/bin/sh
+# Prüfung von crowdsec.allowlist für havora validate/apply (module.yaml:
+# checks): wirksame Konfiguration als JSON auf stdin, Fehler auf stdout,
+# Exit-Code 1. Die Regeln stehen in havora-crowdsec (allow check), damit
+# Befehl, Oberfläche und Prüfung dasselbe sagen.
+exec /usr/sbin/havora-crowdsec allow check

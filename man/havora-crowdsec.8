@@ -8,11 +8,22 @@ havora-crowdsec \- CrowdSec auf Havora-Servern abgleichen, Blocklisten importier
 [\fB\-\-force\fR] [\fIliste\fR ...]
 .br
 .B havora-crowdsec status
+.br
+.B havora-crowdsec allow list
+[\fB\-\-json\fR]
+.br
+.B havora-crowdsec allow add
+\fIadresse\fR [\fB\-\-comment\fR \fItext\fR] [\fB\-\-no\-apply\fR] [\fB\-\-json\fR]
+.br
+.B havora-crowdsec allow remove
+\fIadresse\fR [\fB\-\-no\-apply\fR] [\fB\-\-json\fR]
 .SH BESCHREIBUNG
 Havora Workspace betreibt CrowdSec nativ: Engine und Local API
 (\fIcrowdsec.service\fR, nur \fI127.0.0.1:8180\fR) und den nftables-Bouncer
-(\fIcrowdsec-firewall-bouncer.service\fR, Tabellen \fBip crowdsec\fR und
-\fBip6 crowdsec6\fR vor \fBinet host\fR). Die Konfiguration schreibt
+(\fIcrowdsec-firewall-bouncer.service\fR im Modus set-only, Tabelle
+\fBinet havora-crowdsec\fR vor \fBinet host\fR aus
+\fI/etc/havora/crowdsec/bouncer.nft\fR). Den WireGuard-Port
+(\fBaccess.wireguard.listen_port\fR) sperrt CrowdSec nie. Die Konfiguration schreibt
 \fBhavora apply\fR aus dem Abschnitt \fBcrowdsec\fR der Antwortdatei
 (Modul crowdsec). Die Datenbank liegt im verschlüsselten Dataset
 \fI<pool>/hv/crowdsec\fR; ohne entsperrte Daten laufen Engine und Bouncer nicht.
@@ -43,12 +54,22 @@ Stand je Liste: \fI/srv/hv/crowdsec/lists/<liste>.json\fR.
 .B status
 Checkmk-Local-Check \fBHavora CrowdSec\fR
 (\fI/usr/lib/check_mk_agent/local/havora-crowdsec\fR).
+.TP
+.B allow
+Pflegt \fBcrowdsec.allowlist\fR der Antwortdatei, auch als
+\fBhavora crowdsec allow\fR. \fBlist\fR zeigt die Einträge, die
+automatisch ausgenommenen Quellen und die nie gesperrten Ports.
+\fBadd\fR trägt eine Adresse bzw. ein Netz (CIDR) ein oder ändert den
+Kommentar, hebt bestehende Sperren gleich auf und ruft \fBhavora apply\fR
+auf. \fBremove\fR entfernt einen Eintrag; automatische Ausnahmen nicht.
+Abgewiesen: Netze kürzer als /8 bzw. /16 (IPv6), Loopback, Multicast.
+Exit-Codes: 0, 1 ungültig, 4 Antwortdatei inzwischen geändert, 5 apply läuft.
 .SH NOTZUGANG
 Sperrt eine Fehlentscheidung den Zugang, über die Konsole des Anbieters:
 .B cscli decisions delete \-\-all
 bzw.
 .B systemctl stop crowdsec-firewall-bouncer
-(entfernt die Tabellen).
+(leert die Sets).
 .SH DATEN DRITTER
 Spamhaus DROP und DROPv6: The Spamhaus Project, https://www.spamhaus.org/drop/
 (Nutzungsbedingungen https://www.spamhaus.org/drop/terms/).

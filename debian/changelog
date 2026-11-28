@@ -1,3 +1,27 @@
+havora-crowdsec (0.5.0) unstable; urgency=medium
+
+  * WireGuard-Port nie sperren (Entscheidung Thorsten 2026-11-28): Der
+    nftables-Bouncer läuft im Modus set-only und füllt nur noch die Sets der
+    Tabelle inet havora-crowdsec (/etc/havora/crowdsec/bouncer.nft, Priorität
+    -10 vor inet host). Vor den Sperren steht dort
+    udp dport @exempt_udp accept mit access.wireguard.listen_port; ein
+    Fehlalarm sperrt so nie mehr den VPN-Zugang. ExecStartPre des Bouncers
+    lädt die Tabelle vor seiner Prüfung -t; die alten Tabellen ip crowdsec und
+    ip6 crowdsec6 verschwinden. Loopback lässt die Tabelle selbst durch.
+  * Neu havora crowdsec allow list|add|remove (havora-crowdsec allow …):
+    crowdsec.allowlist pflegen über havora.module_api (Prüfung, Sperre und
+    Revision nach ADR 0041), Kommentar je Eintrag, automatische Ausnahmen nur
+    lesend, --json für havora-admin. add hebt bestehende Sperren sofort auf
+    (cscli decisions delete, Zeitgrenze 30 s), sync danach noch einmal für
+    jeden neuen Eintrag der Allowlist.
+  * Schema: Einträge von crowdsec.allowlist als Text oder {address, comment}.
+    Prüfung in havora validate (checks: scripts/check-allowlist): keine Netze
+    kürzer als /8 bzw. /16 (IPv6), also auch kein 0.0.0.0/0, kein Loopback,
+    keine Doppelten.
+  * havora.json: Herkunft je Allowlist-Eintrag (origin) und exempt_ports.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sat, 28 Nov 2026 14:00:00 +0100
+
 havora-crowdsec (0.4.1) unstable; urgency=medium
 
   * havora.json.j2: Modus hypervisor (ADR 0043) – facts.unlock ist dort None;
