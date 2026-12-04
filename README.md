@@ -10,15 +10,17 @@ Stand 0.2.0. Noch offen bzw. folgt:
 
 ## Paketquelle und Updates
 
-`crowdsec` und `crowdsec-firewall-bouncer-nftables` kommen aus dem **Spiegel von Spille IT** (Pulp, `mirror/README.md`): packagecloud → `havora/thirdparty-testing` → nach E2E-Prüfung `havora/thirdparty-stable`. `havora apply` schreibt aus `crowdsec.apt`:
+Woher `crowdsec` und `crowdsec-firewall-bouncer-nftables` kommen, legt `crowdsec.apt.source` fest. Die Vorgabe `auto` richtet sich nach dem Kanal der Havora-Quelle (`havora.sources`, Fakt `havora_apt_channel` ab havora-core 0.172.5; Entscheidung 2026-12-04):
 
-| Datei | Inhalt |
-|---|---|
-| `/etc/apt/sources.list.d/havora-thirdparty.sources` | deb822, `Signed-By: /usr/share/keyrings/havora-thirdparty.asc` (im Paket) |
-| `/etc/apt/preferences.d/havora-thirdparty.pref` | aus diesem Spiegel nur die beiden Pakete (990), alles andere nie (−1) |
-| `/etc/apt/apt.conf.d/51havora-thirdparty` | `Unattended-Upgrade::Origins-Pattern` `site=<host>,codename=default`; ergänzt Debians und bashclub-updates' Muster (Listen in apt.conf werden zusammengeführt) |
+| Server | Quelle | Schlüssel | Pinning (`havora-thirdparty.pref`) | Updates |
+|---|---|---|---|---|
+| Kanal **beta** bzw. **stable** (`apt.havora-it.de/beta`, `/stable`) | Havora-Quelle des Kanals, keine eigene; die Freigabe bringt crowdsec mit | `havora-archive-keyring` (Depends von havora-host) | beide Pakete `release o=Havora` 990, aus Debian nie (−1) | wie die Havora-Pakete nach `updates.apply`: `51havora-updates` bzw. `havora apply-auto window` |
+| Kanal **testing** auf `apt.havora-it.de/testing` | `apt.havora-it.de/thirdparty-testing`, Suite `trixie-testing`, `main` | `havora-archive-keyring` | aus `o=Havora,l=havora-thirdparty-testing` nur die beiden Pakete (990), alles andere nie (−1) | wie beta/stable (`origin=Havora`) |
+| Übergangs-Pulp bzw. ohne Kanal | Spiegel von Spille IT (Pulp, `mirror/README.md`), Vorgabe `repo.bashclub.org/havora/thirdparty-stable`, Suite `default`, `all` | `/usr/share/keyrings/havora-thirdparty.asc` (bashclub, im Paket) | vom Host des Spiegels nur die beiden Pakete (990), alles andere nie (−1) | `51havora-thirdparty`: `site=<host>,codename=default` |
 
-unattended-upgrades installiert neue Versionen also wie Debian-Updates (bashclub OS: stündlich, Snapshot vor jedem dpkg-Lauf, `needrestart`). Beim Update stoppt das `prerm` des Pakets die Engine und damit den Bouncer (`Requires=`); `Wants=crowdsec-firewall-bouncer.service` im Drop-in der Engine startet ihn mit der Engine wieder. Decisions bleiben erhalten (Datenbank im Dataset). Ob ein Update bereitsteht, zeigt `havora-crowdsec status` (`apt-cache policy`), nicht `cscli`.
+`havora apply` schreibt dafür `/etc/apt/sources.list.d/havora-thirdparty.sources` (bei beta/stable nur ein Kommentar), `/etc/apt/preferences.d/havora-thirdparty.pref` und `/etc/apt/apt.conf.d/51havora-thirdparty`; bestehende Server stellt es so beim nächsten Lauf um. `source: havora` bzw. `source: mirror` erzwingen eine Variante. Eine eigene `uri` gilt auch bei `auto`; Adressen des Übergangs-Pulp (`repo.bashclub.org/havora/thirdparty-…`) zählen nicht als eigene. Liegt die eigene Quelle unter `apt.havora-it.de`, pinnt havora per Release (`l=havora-<pfad>`), sonst würde −1 auch die Havora-Pakete sperren. Vor der ersten Installation schreibt `upstream/apt-source.sh` dieselben Dateien (`CROWDSEC_APT_SOURCE`, Standard `auto` nach `havora.sources`).
+
+Aus dem Spiegel installiert unattended-upgrades neue Versionen wie Debian-Updates (bashclub OS: stündlich, Snapshot vor jedem dpkg-Lauf, `needrestart`), aus der Havora-Quelle folgen sie `updates.apply`. Beim Update stoppt das `prerm` des Pakets die Engine und damit den Bouncer (`Requires=`); `Wants=crowdsec-firewall-bouncer.service` im Drop-in der Engine startet ihn mit der Engine wieder. Decisions bleiben erhalten (Datenbank im Dataset). Ob ein Update bereitsteht, zeigt `havora-crowdsec status` (`apt-cache policy`), nicht `cscli`.
 
 ## Verbindungen zu CrowdSec
 
@@ -122,11 +124,13 @@ crowdsec:
   hub_update: true         # Vorgabe; Community-Parser/-Szenarien täglich (crowdsec-hubupdate.timer)
   hub_url: upstream        # Vorgabe; oder Adresse des Hub-Spiegels (mirror/README.md)
   version_check: false     # Vorgabe; cscli fragt version.crowdsec.net nicht
-  apt:                     # Vorgaben: Spiegel von Spille IT, Kanal stable
-    uri: https://repo.bashclub.org/havora/thirdparty-stable
-    suite: default
-    components: all
-    signed_by: /usr/share/keyrings/havora-thirdparty.asc
+  apt:
+    source: auto           # Vorgabe; nach dem Kanal (beta/stable: Havora-Quelle), havora oder mirror
+    # nur für einen eigenen Spiegel (source: mirror):
+    # uri: https://mirror.example.org/havora
+    # suite: default
+    # components: all
+    # signed_by: /usr/share/keyrings/havora-thirdparty.asc
   ban_duration: 4h
   allowlist: [198.51.100.20]
   default_blocklists: {spamhaus-drop: true, spamhaus-dropv6: true, feodo: false, blocklist-de: false}

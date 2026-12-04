@@ -1,8 +1,8 @@
 # Spiegel für crowdsec und crowdsec-firewall-bouncer-nftables (ADR 0023)
 # und den CrowdSec-Hub (mirror/havora-hub-mirror):
 # nachts packagecloud → Pulp-Kanal testing, bei neuer Version E2E-Prüfung
-# gegen testing, bei Erfolg testing → stable. Kundenserver beziehen stable
-# (crowdsec.apt.uri), unattended-upgrades installiert neue Versionen.
+# gegen testing, bei Erfolg testing → stable. Server auf dem Übergangs-Pulp beziehen stable
+# (crowdsec.apt), unattended-upgrades installiert neue Versionen.
 #
 # Secrets (Orga freehold-office): PULP_URL, PULP_USER, PULP_PASSWORD,
 #   PULP_SIGNING_SERVICE; für die E2E-Prüfung E2E_SSH_KEY.

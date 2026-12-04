@@ -22,7 +22,9 @@ def test_module_yaml(fragment):
     for entry in m["files"]:
         assert (MODULE / "templates" / entry["template"]).is_file(), entry["template"]
     used = {e["template"] for e in m["files"]}
-    assert used == {p.name for p in (MODULE / "templates").iterdir()}, "jede Vorlage wird benutzt"
+    # _*.j2: nur per import (z. B. _apt.j2)
+    assert used == {p.name for p in (MODULE / "templates").iterdir() if not p.name.startswith("_")}, \
+        "jede Vorlage wird benutzt"
     # sync vor dem Bouncer: Der Schlüssel muss in der LAPI stehen
     assert m["enable"].index("havora-crowdsec-sync.service") < m["enable"].index("crowdsec-firewall-bouncer.service")
 
@@ -47,6 +49,7 @@ def test_schema_beispiele(fragment):
     {"hub_auto_update": True},
     {"apt": {"uri": "http://repo.example.org/x"}},
     {"apt": {"signed_by": "keyring.asc"}},
+    {"apt": {"source": "bashclub"}},
     {"blocklists": [{"name": "x", "url": "http://example.org/x"}]},
     {"blocklists": [{"name": "X", "url": "https://example.org/x"}]},
     {"blocklists": [{"name": "x", "url": "https://example.org/x", "interval": "1d"}]},
@@ -116,25 +119,104 @@ def test_paketquelle(render, make_config):
 
 
 def test_paketquelle_umstellbar(render, make_config):
-    config = make_config({"apt": {"uri": "https://apt.havora-it.de/thirdparty", "suite": "trixie"}})
-    assert "URIs: https://apt.havora-it.de/thirdparty\nSuites: trixie\n" in render("apt.sources.j2", config)
-    assert 'Pin: origin "apt.havora-it.de"' in render("apt.pref.j2", config)
-    assert '"site=apt.havora-it.de,codename=trixie";' in render("apt.unattended.j2", config)
+    config = make_config({"apt": {"uri": "https://mirror.example.org/havora", "suite": "trixie"}})
+    assert "URIs: https://mirror.example.org/havora\nSuites: trixie\n" in render("apt.sources.j2", config)
+    assert 'Pin: origin "mirror.example.org"' in render("apt.pref.j2", config)
+    assert '"site=mirror.example.org,codename=trixie";' in render("apt.unattended.j2", config)
+    # Eigene Adresse gilt auch auf Servern mit Kanal
+    facts = {"havora_apt_channel": "beta"}
+    assert "URIs: https://mirror.example.org/havora\n" in render("apt.sources.j2", config, facts=facts)
 
 
-def test_bootstrap_wie_vorlagen(render, make_config, tmp_path):
+def _fields(text):
+    return [dict(line.split(": ", 1) for line in b.splitlines() if not line.startswith(("#", "//")))
+            for b in text.strip().split("\n\n")]
+
+
+@pytest.mark.parametrize("channel", ["beta", "stable"])
+def test_paketquelle_havora_kanal(render, make_config, channel):
+    """Entscheidung 2026-12-04: beta/stable beziehen crowdsec aus der Havora-Quelle des Kanals."""
+    facts = {"havora_apt_channel": channel}
+    # auch mit der früheren Vorgabe in der Antwortdatei (Umstellung durch apply)
+    for crowdsec in ({}, {"apt": {"uri": "https://repo.bashclub.org/havora/thirdparty-stable"}}):
+        config = make_config(crowdsec)
+        sources = render("apt.sources.j2", config, facts=facts)
+        assert all(line.startswith("#") for line in sources.splitlines() if line), "keine eigene Quelle"
+        assert _fields(render("apt.pref.j2", config, facts=facts)) == [
+            {"Package": "crowdsec crowdsec-firewall-bouncer-nftables", "Pin": "release o=Havora",
+             "Pin-Priority": "990"},
+            {"Package": "crowdsec crowdsec-firewall-bouncer-nftables", "Pin": "release o=Debian",
+             "Pin-Priority": "-1"}]
+        uu = render("apt.unattended.j2", config, facts=facts)
+        assert "Origins-Pattern" not in uu, "Updates folgen updates.apply (51havora-updates, apply-auto window)"
+    # source: havora auch ohne Kanal, source: mirror auch mit Kanal
+    assert "Types:" not in render("apt.sources.j2", make_config({"apt": {"source": "havora"}}))
+    mirror = render("apt.sources.j2", make_config({"apt": {"source": "mirror"}}), facts=facts)
+    assert "URIs: https://repo.bashclub.org/havora/thirdparty-stable\n" in mirror
+
+
+def test_paketquelle_testing_kanal(render, make_config):
+    """Testserver auf apt.havora-it.de/testing: thirdparty-testing mit dem Havora-Schlüssel."""
+    facts = {"havora_apt_channel": "testing"}
+    config = make_config({"apt": {"uri": "https://repo.bashclub.org/havora/thirdparty-testing"}})
+    fields = _fields(render("apt.sources.j2", config, facts=facts))[0]
+    assert fields == {"Types": "deb", "URIs": "https://apt.havora-it.de/thirdparty-testing",
+                      "Suites": "trixie-testing", "Components": "main",
+                      "Signed-By": "/usr/share/keyrings/havora-archive-keyring.gpg"}
+    # Pin per Release, nicht per Host: sonst sperrte -1 auch die Havora-Pakete aus /testing
+    pin = "release o=Havora,l=havora-thirdparty-testing"
+    assert _fields(render("apt.pref.j2", config, facts=facts)) == [
+        {"Package": "*", "Pin": pin, "Pin-Priority": "-1"},
+        {"Package": "crowdsec crowdsec-firewall-bouncer-nftables", "Pin": pin, "Pin-Priority": "990"}]
+    assert "Origins-Pattern" not in render("apt.unattended.j2", config, facts=facts)
+    # Übergangs-Pulp (kein Kanal): bisheriger Spiegel
+    assert "URIs: https://repo.bashclub.org/havora/thirdparty-testing\n" in render("apt.sources.j2", config)
+
+
+def _bootstrap(tmp_path, env, sources=None):
+    import os
+    import subprocess
+    root = tmp_path / "root"
+    (root / "usr/share/keyrings").mkdir(parents=True)
+    (root / "usr/share/keyrings/havora-archive-keyring.gpg").write_bytes(b"")
+    if sources:
+        (root / "etc/apt/sources.list.d").mkdir(parents=True)
+        (root / "etc/apt/sources.list.d/havora.sources").write_text(sources)
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "debconf-set-selections").write_text("#!/bin/sh\ncat >/dev/null\n")
+    (stub / "debconf-set-selections").chmod(0o755)
+    run_env = {"PATH": f"{stub}:/usr/bin:/bin", "HAVORA_ROOT": str(root), **env}
+    subprocess.run(["sh", str(ROOT / "upstream/apt-source.sh")], env=run_env, check=True,
+                   capture_output=True, text=True)
+    files = {}
+    for template, dest in (("apt.sources.j2", "etc/apt/sources.list.d/havora-thirdparty.sources"),
+                           ("apt.pref.j2", "etc/apt/preferences.d/havora-thirdparty.pref"),
+                           ("apt.unattended.j2", "etc/apt/apt.conf.d/51havora-thirdparty")):
+        files[template] = (root / dest).read_text()
+    assert os.path.isfile(root / "usr/share/keyrings/havora-thirdparty.asc")
+    return files
+
+
+@pytest.mark.parametrize("env,sources,crowdsec,facts", [
+    ({}, None, {}, {}),
+    ({"CROWDSEC_APT_URI": "https://repo.bashclub.org/havora/thirdparty-testing"}, None,
+     {"apt": {"uri": "https://repo.bashclub.org/havora/thirdparty-testing"}}, {}),
+    ({}, "Types: deb\nURIs: https://apt.havora-it.de/beta\nSuites: trixie-beta\n", {},
+     {"havora_apt_channel": "beta"}),
+    ({}, "Types: deb\nURIs: https://apt.havora-it.de/stable/\n", {}, {"havora_apt_channel": "stable"}),
+    ({}, "Types: deb\nURIs: https://apt.havora-it.de/testing\n", {}, {"havora_apt_channel": "testing"}),
+    ({"CROWDSEC_APT_SOURCE": "havora"}, None, {"apt": {"source": "havora"}}, {}),
+    ({"CROWDSEC_APT_URI": "https://mirror.example.org/x"},
+     "Types: deb\nURIs: https://apt.havora-it.de/beta\n", {"apt": {"uri": "https://mirror.example.org/x"}},
+     {"havora_apt_channel": "beta"}),
+])
+def test_bootstrap_wie_vorlagen(render, make_config, tmp_path, env, sources, crowdsec, facts):
     """upstream/apt-source.sh schreibt vor der ersten Installation dieselben
     Dateien wie apply (sonst meldete apply -n danach Änderungen)."""
-    script = (ROOT / "upstream/apt-source.sh").read_text()
-    for template, dest in (("apt.sources.j2", "/etc/apt/sources.list.d/havora-thirdparty.sources"),
-                           ("apt.pref.j2", "/etc/apt/preferences.d/havora-thirdparty.pref"),
-                           ("apt.unattended.j2", "/etc/apt/apt.conf.d/51havora-thirdparty")):
-        body = script.split(f">{dest} <<", 1)[1]
-        marker, body = body.split("\n", 1)
-        body = body.split(f"\n{marker}\n", 1)[0] + "\n"
-        body = body.replace("$uri", "https://repo.bashclub.org/havora/thirdparty-stable")
-        body = body.replace("$host", "repo.bashclub.org")
-        assert body == render(template, make_config()), template
+    written = _bootstrap(tmp_path, env, sources)
+    for template, text in written.items():
+        assert text == render(template, make_config(crowdsec), facts=facts), template
 
 
 def test_profile_sperrdauer(render, make_config):
@@ -218,6 +300,7 @@ def test_einstellungen(render, make_config):
     assert data["central_api"] is False and data["console"] is False and data["ban_duration"] == "4h"
     assert data["hub_update"] is True and data["version_check"] is False
     assert data["apt_uri"] == "https://repo.bashclub.org/havora/thirdparty-stable"
+    assert data["apt_source"] == "mirror"
     assert data["default_blocklists"] == {"spamhaus-drop": True, "spamhaus-dropv6": True,
                                           "feodo": False, "blocklist-de": False}
     assert data["blocklists"] == [{"name": "kunde", "url": "https://example.org/x", "format": "values",

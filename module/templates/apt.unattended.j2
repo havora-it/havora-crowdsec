@@ -1,7 +1,13 @@
-{%- set host = config.crowdsec.apt.uri.split("/")[2] -%}
+{%- import "_apt.j2" as apt -%}
 // Von havora verwaltet (Modul crowdsec, crowdsec.apt) – nicht von Hand ändern.
+{% if apt.own_updates -%}
 // Zusätzlich zu Debian und apt.bashclub.org (bashclub-updates): Updates von
 // crowdsec und dem Bouncer aus dem Spiegel automatisch installieren.
 Unattended-Upgrade::Origins-Pattern {
-	"site={{ host }},codename={{ config.crowdsec.apt.suite }}";
+	"site={{ apt.host }},codename={{ apt.suite }}";
 };
+{% else -%}
+// crowdsec und den Bouncer aktualisiert havora wie die Havora-Pakete nach
+// updates.apply: unattended-upgrades (51havora-updates, origin=Havora) bzw.
+// havora apply-auto window im Wartungsfenster. Kein eigenes Muster.
+{% endif -%}

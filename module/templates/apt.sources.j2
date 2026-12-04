@@ -1,9 +1,16 @@
+{%- import "_apt.j2" as apt -%}
 # Von havora verwaltet (Modul crowdsec, crowdsec.apt) – nicht von Hand ändern.
+{% if apt.mode == "havora" -%}
+# crowdsec und crowdsec-firewall-bouncer-nftables kommen aus der
+# Havora-Quelle des Kanals (havora.sources, Entscheidung 2026-12-04), eine
+# eigene Quelle gibt es nicht; Pinning in havora-thirdparty.pref.
+{% else -%}
 # crowdsec und crowdsec-firewall-bouncer-nftables aus dem Spiegel von
 # Spille IT (Pulp, ADR 0023); nur diese Pakete (havora-thirdparty.pref),
 # Updates über unattended-upgrades (51havora-thirdparty).
 Types: deb
-URIs: {{ config.crowdsec.apt.uri }}
-Suites: {{ config.crowdsec.apt.suite }}
-Components: {{ config.crowdsec.apt.components }}
-Signed-By: {{ config.crowdsec.apt.signed_by }}
+URIs: {{ apt.uri }}
+Suites: {{ apt.suite }}
+Components: {{ apt.components }}
+Signed-By: {{ apt.signed_by }}
+{% endif -%}

@@ -1,4 +1,5 @@
 {#- Eingabe für havora-crowdsec (sync, import, status). Von havora verwaltet. -#}
+{%- import "_apt.j2" as apt -%}
 {%- set cs = config.crowdsec -%}
 {%- set access = config.access -%}
 {%- set ns = namespace(networks=[], hosts=[], custom=[]) -%}
@@ -54,7 +55,8 @@
   "console": cs.console,
   "hub_update": cs.hub_update,
   "version_check": cs.version_check,
-  "apt_uri": cs.apt.uri,
+  "apt_source": apt.mode,
+  "apt_uri": apt.uri if apt.mode == "mirror" else none,
   "ban_duration": cs.ban_duration,
   "allowlist": {"networks": ns.networks, "hosts": ns.hosts},
   "exempt_ports": [{"port": access.wireguard.listen_port, "proto": "udp", "comment": "WireGuard"}],
