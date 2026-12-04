@@ -420,12 +420,16 @@ def cmd_sync(pulp, args):
                 if meta["path"] not in have:
                     raise Error(f"{meta['path']}: weder neu geladen noch im Spiegel")
                 want[meta["path"]] = have[meta["path"]][1]
-        add = set(want.values()) - {v[1] for v in have.values()}
-        remove = {v[1] for v in have.values()} - set(want.values())
-        # Endstand auf Basis der Version vor den Uploads: unabhängig von den
-        # Zwischenversionen genau want (gleicht er der letzten, legt Pulp
-        # keine weitere an)
-        repo = pulp.modify(repo, add, remove, base_version=base)
+        # Endstand gegen die neueste Version rechnen, nicht gegen base: Pulp
+        # bewahrt nur wenige Versionen auf (retain_repo_versions), die
+        # Version vor den Uploads ist dann schon gelöscht („Invalid
+        # hyperlink“, Lauf 9955). Gleicht die neueste Version want, legt
+        # Pulp keine weitere an.
+        repo = pulp.get(repo["pulp_href"])
+        now = {v[1] for v in pulp.content(repo["latest_version_href"]).values()}
+        add = set(want.values()) - now
+        remove = now - set(want.values())
+        repo = pulp.modify(repo, add, remove)
     log(f"{repo['name']}: Version {version_number(repo['latest_version_href'])}, "
         f"{len(add)} neu, {len(remove)} entfernt")
     output(hub_changed="true", hub_version=version_number(repo["latest_version_href"]))
