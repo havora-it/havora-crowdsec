@@ -18,9 +18,13 @@ Ablauf von sync:
      Prüfsummen früherer Versionen kommen aus dem letzten Stand
      (havora-hub.json), damit installierte Einträge nicht als verändert
      („tainted“) gelten und hub upgrade sie weiter aktualisiert.
-  5. master/.index.json, data/… und havora-hub.json in einem Schritt als neue
-     Version ins Pulp-Datei-Repository (autopublish, die Distribution liefert
-     immer die neueste). Ohne Änderung keine neue Version.
+  5. Geänderte Dateien ins Pulp-Datei-Repository laden (autopublish, die
+     Distribution liefert immer die neueste Version). Ohne Admin-Rechte nimmt
+     Pulp Uploads nur mit Ziel-Repository an, jeder ergibt eine
+     Zwischenversion: zuerst data/…, dann master/.index.json, zuletzt
+     havora-hub.json. Danach eine Version mit genau dem neuen Stand (auf
+     Basis der Version vor den Uploads, entfernt Überzähliges). Ohne
+     Änderung keine neue Version.
 
   sync [--force]       wie oben
   build <verzeichnis>  Schritte 1–4 ohne Pulp (Test, Offline-Stand)
@@ -322,11 +326,19 @@ class Pulp:
         return {c["relative_path"]: (c["sha256"], c["pulp_href"]) for c in
                 self.all(f"/pulp/api/v3/content/file/files/?repository_version={version_href}&fields={fields}")}
 
-    def upload(self, path, rel):
-        """Datei als Inhalt anlegen (ohne Repository). Gibt es ihn schon
-        (gleicher Pfad und Prüfsumme), liefert Pulp den vorhandenen."""
+    def upload(self, path, rel, repo):
+        """Datei als Inhalt anlegen. Gibt es ihn schon (gleicher Pfad und
+        Prüfsumme), liefert Pulp den vorhandenen.
+
+        Ohne Admin-Rechte verlangt Pulp ein Ziel-Repository (RBAC-Bedingung
+        has_required_repo_perms_on_upload, sonst HTTP 400 „Destination upload
+        repository was not provided“): Der Inhalt kommt damit sofort in eine
+        neue Version, die gleichnamige Datei ersetzt er dort. Den Endstand
+        legt erst modify() fest (cmd_sync)."""
         boundary = "havora-" + sha256(rel.encode())[:24]
-        head = (f'--{boundary}\r\nContent-Disposition: form-data; name="relative_path"\r\n\r\n{rel}\r\n'
+        head = (f'--{boundary}\r\nContent-Disposition: form-data; name="repository"\r\n\r\n'
+                f'{repo["pulp_href"]}\r\n'
+                f'--{boundary}\r\nContent-Disposition: form-data; name="relative_path"\r\n\r\n{rel}\r\n'
                 f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{Path(rel).name}"\r\n'
                 "Content-Type: application/octet-stream\r\n\r\n").encode()
         body = head + Path(path).read_bytes() + f"\r\n--{boundary}--\r\n".encode()
@@ -345,6 +357,16 @@ class Pulp:
         task = self.request("POST", f"{repo['pulp_href']}modify/", body)
         self.wait(task["task"])
         return self.get(repo["pulp_href"])
+
+
+def upload_order(path, work):
+    """Reihenfolge der Uploads: Datendateien, Index je Zweig, Stand."""
+    rel = Path(path).relative_to(work)
+    if str(rel) == STATE:
+        return (2, str(rel))
+    if rel.name == ".index.json":
+        return (1, str(rel))
+    return (0, str(rel))
 
 
 def content_url(pulp):
@@ -377,15 +399,20 @@ def cmd_sync(pulp, args):
             log("Hub unverändert")
             output(hub_changed="false", hub_version=version_number(repo["latest_version_href"]))
             return 0
-        have = pulp.content(repo["latest_version_href"])
+        base = repo["latest_version_href"]
+        have = pulp.content(base)
         want = {}
-        files = sorted(p for p in Path(work).rglob("*") if p.is_file())
+        # Jeder Upload ergibt eine Zwischenversion, die autopublish sofort
+        # ausliefert: erst die Datendateien, dann der Index, der auf sie
+        # zeigt, zuletzt der Stand (havora-hub.json). Entfernt wird erst im
+        # letzten Schritt.
+        files = sorted((p for p in Path(work).rglob("*") if p.is_file()), key=lambda p: upload_order(p, work))
         for f in files:
             rel = str(f.relative_to(work))
             if have.get(rel, ("",))[0] == sha256(f.read_bytes()):
                 want[rel] = have[rel][1]
             else:
-                want[rel] = pulp.upload(f, rel)
+                want[rel] = pulp.upload(f, rel, repo)
                 log(f"hochgeladen: {rel}")
         # Unveränderte Datendateien bleiben (liegen nicht in work)
         for meta in state["data"].values():
@@ -395,7 +422,10 @@ def cmd_sync(pulp, args):
                 want[meta["path"]] = have[meta["path"]][1]
         add = set(want.values()) - {v[1] for v in have.values()}
         remove = {v[1] for v in have.values()} - set(want.values())
-        repo = pulp.modify(repo, add, remove)
+        # Endstand auf Basis der Version vor den Uploads: unabhängig von den
+        # Zwischenversionen genau want (gleicht er der letzten, legt Pulp
+        # keine weitere an)
+        repo = pulp.modify(repo, add, remove, base_version=base)
     log(f"{repo['name']}: Version {version_number(repo['latest_version_href'])}, "
         f"{len(add)} neu, {len(remove)} entfernt")
     output(hub_changed="true", hub_version=version_number(repo["latest_version_href"]))

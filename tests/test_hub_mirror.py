@@ -3,6 +3,9 @@ import base64
 import hashlib
 import importlib.machinery
 import importlib.util
+import json
+import types
+from pathlib import Path
 
 import pytest
 
@@ -109,3 +112,113 @@ def test_gleicher_stand():
     b["data"]["u"]["sha256"] = "e"
     assert not m.same(a, b)
     assert not m.same(a, {})
+
+
+class FakePulp:
+    """Pulp mit RBAC wie für den CI-Nutzer: Upload nur mit Ziel-Repository,
+    jeder Upload ergibt eine Version (gleicher relative_path ersetzt)."""
+
+    REPO = "/pulp/api/v3/repositories/file/file/1/"
+    base = "http://pulp.example"
+
+    def __init__(self, files):
+        self.units = {}       # href → (relative_path, sha256)
+        self.versions = [{}]    # Nummer → {relative_path: href}
+        for rel, text in files.items():
+            href = self._new(rel, text.encode())
+            self.versions[0][rel] = href
+        self.uploads, self.modifies = [], []
+
+    def _new(self, rel, data):
+        href = f"/pulp/api/v3/content/file/files/{len(self.units)}/"
+        self.units[href] = (rel, hashlib.sha256(data).hexdigest())
+        return href
+
+    def _repo(self):
+        return {"name": "havora-hub-testing", "pulp_href": self.REPO,
+                "latest_version_href": f"{self.REPO}versions/{len(self.versions) - 1}/"}
+
+    def _number(self, href):
+        return int(href.rstrip("/").rsplit("/", 1)[-1])
+
+    def repo(self, name):
+        return self._repo()
+
+    def content(self, version_href):
+        return {rel: (self.units[h][1], h) for rel, h in self.versions[self._number(version_href)].items()}
+
+    def upload(self, path, rel, repo):
+        assert repo["pulp_href"] == self.REPO, "Upload ohne Ziel-Repository scheitert ohne Admin-Rechte"
+        href = self._new(rel, Path(path).read_bytes())
+        self.uploads.append(rel)
+        self.versions.append(dict(self.versions[-1], **{rel: href}))
+        return href
+
+    def modify(self, repo, add, remove, base_version=None):
+        self.modifies.append(base_version)
+        current = dict(self.versions[self._number(base_version)] if base_version else self.versions[-1])
+        current = {rel: h for rel, h in current.items() if h not in remove}
+        for h in add:
+            current[self.units[h][0]] = h
+        if current != self.versions[-1]:
+            self.versions.append(current)
+        return self._repo()
+
+
+def test_sync_upload_mit_repository(monkeypatch, tmp_path):
+    hub = load()
+    old_state = {"format": 1, "mirror_url": MIRROR, "branches": {}, "data": {}, "digests": {}}
+    pulp = FakePulp({"master/.index.json": "alt\n", "data/alt.txt": "weg\n", "data/bleibt.txt": "gleich\n",
+                     "data/neu.txt": "vorher\n", hub.STATE: json.dumps(old_state)})
+    monkeypatch.setattr(hub, "published_state", lambda p, r: old_state)
+    monkeypatch.setenv("HUB_MIRROR_URL", MIRROR)
+
+    def build(work, mirror_url, previous, upstream):
+        work = Path(work)
+        (work / "master").mkdir()
+        (work / "master/.index.json").write_text("neu\n")
+        (work / "data").mkdir()
+        (work / "data/neu.txt").write_text("nachher\n")
+        (work / "data/bleibt.txt").write_text("gleich\n")
+        state = {"format": 1, "mirror_url": mirror_url, "branches": {"master": {}},
+                 "data": {u: {"path": f"data/{n}"} for u, n in (("u1", "neu.txt"), ("u2", "bleibt.txt"))},
+                 "digests": {}}
+        (work / hub.STATE).write_text(json.dumps(state))
+        return state
+
+    monkeypatch.setattr(hub, "build", build)
+    assert hub.cmd_sync(pulp, types.SimpleNamespace(force=False)) == 0
+    # Datendateien vor dem Index, der Stand zuletzt; Unverändertes nicht
+    assert pulp.uploads == ["data/neu.txt", "master/.index.json", hub.STATE]
+    # Endstand auf Basis der Version vor den Uploads: data/alt.txt entfernt
+    assert pulp.modifies == [f"{FakePulp.REPO}versions/0/"]
+    final = {rel: pulp.units[h][1] for rel, h in pulp.versions[-1].items()}
+    assert sorted(final) == ["data/bleibt.txt", "data/neu.txt", hub.STATE, "master/.index.json"]
+    assert final["data/neu.txt"] == sha("nachher\n") and final["master/.index.json"] == sha("neu\n")
+
+
+def test_upload_formular_mit_repository(monkeypatch, tmp_path):
+    hub = load()
+    monkeypatch.setenv("PULP_URL", "http://pulp.example")
+    monkeypatch.setenv("PULP_USER", "ci")
+    monkeypatch.setenv("PULP_PASSWORD", "x")
+    pulp = hub.Pulp()
+    sent = {}
+
+    def request(method, href, body=None, headers=None, raw=None):
+        if method == "POST":
+            sent.update(href=href, raw=raw, headers=headers)
+            return {"task": "/pulp/api/v3/tasks/1/"}
+        return {"state": "completed", "created_resources": ["/pulp/api/v3/repositories/file/file/1/versions/2/",
+                                                             "/pulp/api/v3/content/file/files/9/"]}
+
+    monkeypatch.setattr(pulp, "request", request)
+    f = tmp_path / "x.txt"
+    f.write_text("inhalt\n")
+    href = pulp.upload(f, "data/x.txt", {"pulp_href": "/pulp/api/v3/repositories/file/file/1/"})
+    assert href == "/pulp/api/v3/content/file/files/9/"
+    assert sent["href"] == "/pulp/api/v3/content/file/files/"
+    raw = sent["raw"].decode()
+    assert 'name="repository"\r\n\r\n/pulp/api/v3/repositories/file/file/1/\r\n' in raw
+    assert 'name="relative_path"\r\n\r\ndata/x.txt\r\n' in raw
+    assert "inhalt\n" in raw
