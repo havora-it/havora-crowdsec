@@ -128,6 +128,7 @@ class FakePulp:
             href = self._new(rel, text.encode())
             self.versions[0][rel] = href
         self.uploads, self.modifies = [], []
+        self.retired = set()  # von Pulp gelöschte Versionen (retain_repo_versions)
 
     def _new(self, rel, data):
         href = f"/pulp/api/v3/content/file/files/{len(self.units)}/"
@@ -144,6 +145,10 @@ class FakePulp:
     def repo(self, name):
         return self._repo()
 
+    def get(self, href):
+        assert href == self.REPO
+        return self._repo()
+
     def content(self, version_href):
         return {rel: (self.units[h][1], h) for rel, h in self.versions[self._number(version_href)].items()}
 
@@ -152,10 +157,14 @@ class FakePulp:
         href = self._new(rel, Path(path).read_bytes())
         self.uploads.append(rel)
         self.versions.append(dict(self.versions[-1], **{rel: href}))
+        # wie Pulp mit retain_repo_versions=1: nur die neueste bleibt
+        self.retired.update(range(len(self.versions) - 1))
         return href
 
     def modify(self, repo, add, remove, base_version=None):
         self.modifies.append(base_version)
+        if base_version and self._number(base_version) in self.retired:
+            raise AssertionError("base_version gelöscht (retain_repo_versions): Invalid hyperlink")
         current = dict(self.versions[self._number(base_version)] if base_version else self.versions[-1])
         current = {rel: h for rel, h in current.items() if h not in remove}
         for h in add:
@@ -190,8 +199,9 @@ def test_sync_upload_mit_repository(monkeypatch, tmp_path):
     assert hub.cmd_sync(pulp, types.SimpleNamespace(force=False)) == 0
     # Datendateien vor dem Index, der Stand zuletzt; Unverändertes nicht
     assert pulp.uploads == ["data/neu.txt", "master/.index.json", hub.STATE]
-    # Endstand auf Basis der Version vor den Uploads: data/alt.txt entfernt
-    assert pulp.modifies == [f"{FakePulp.REPO}versions/0/"]
+    # Endstand gegen die neueste Version (die alte ist schon gelöscht):
+    # data/alt.txt entfernt, kein base_version
+    assert pulp.modifies == [None]
     final = {rel: pulp.units[h][1] for rel, h in pulp.versions[-1].items()}
     assert sorted(final) == ["data/bleibt.txt", "data/neu.txt", hub.STATE, "master/.index.json"]
     assert final["data/neu.txt"] == sha("nachher\n") and final["master/.index.json"] == sha("neu\n")
