@@ -89,7 +89,10 @@ Der Hub ist kein apt-Paket: `cscli` lädt `<vorlage % (zweig, ".index.json")>` (
 1. Index `master/.index.json?with_content=true` holen; jeden Inhalt gegen den sha256 der neuesten Version prüfen (Abbruch bei Abweichung). Eine Signatur gibt es upstream nicht.
 2. Datendateien von `hub-data.crowdsec.net` laden (bedingt per ETag/Last-Modified; fehlt eine upstream mit 404, bleibt der alte Stand).
 3. In den Inhalten `https://hub-data.crowdsec.net/` durch `<spiegel>/data/` ersetzen, Prüfsumme der neuesten Version neu setzen. Umgeschriebene Prüfsummen früherer Versionen merkt sich der Spiegel in `havora-hub.json` und setzt sie wieder ein, sonst gälten installierte Einträge als verändert („tainted“) und `hub upgrade` ließe sie liegen. Andere Datenquellen (z. B. arvancloud) bleiben unverändert.
-4. `master/.index.json`, `data/…`, `havora-hub.json` (Hub-Stand mit Datum, Upstream-Prüfsummen, sha256 der Datendateien) als **eine** neue Version ins Pulp-Datei-Repository; ohne Änderung keine neue Version.
+4. Geänderte Dateien `data/…`, `master/.index.json`, `havora-hub.json` (Hub-Stand mit Datum, Upstream-Prüfsummen, sha256 der Datendateien) ins Pulp-Datei-Repository; ohne Änderung keine neue Version.
+   - Pulp nimmt Uploads eines Nutzers ohne Admin-Rechte nur mit Ziel-Repository an (sonst HTTP 400 „Destination upload repository was not provided“). Jeder Upload ergibt deshalb eine Zwischenversion, die autopublish sofort ausliefert.
+   - Reihenfolge: erst die Datendateien, dann der Index, der auf sie zeigt, zuletzt `havora-hub.json`. Zum Schluss eine Version mit genau dem neuen Stand auf Basis der Version vor den Uploads; erst sie entfernt Dateien.
+   - Folge für `rollback`: `retain_repo_versions` 30 zählt die Zwischenversionen mit, die Spanne reicht also über weniger Nächte als 30.
 
 Einzelne Eintragsdateien gibt es im Spiegel nicht: Der Index enthält alle Inhalte, `cscli` nimmt sie von dort (auch ohne `hub_with_content`, Pulp liefert unter `.index.json` immer den Index mit Inhalten).
 

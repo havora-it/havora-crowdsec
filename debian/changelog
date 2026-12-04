@@ -1,3 +1,15 @@
+havora-crowdsec (0.5.3) unstable; urgency=medium
+
+  * Spiegel, Hub (freehold-crowdsec#25): Der Upload nach Pulp scheiterte
+    jede Nacht mit "Destination upload repository was not provided". Ohne
+    Admin-Rechte nimmt Pulp Uploads nur mit Ziel-Repository an. Jetzt geht
+    havora-hub-testing beim Upload mit. Jeder Upload ergibt eine
+    Zwischenversion; Reihenfolge: Datendateien, Index, havora-hub.json.
+    Den Endstand legt danach eine Version auf Basis der Version vor den
+    Uploads fest; erst sie entfernt Dateien.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 04 Dec 2026 15:45:00 +0100
+
 havora-crowdsec (0.5.2) unstable; urgency=medium
 
   * Referenz neutral: Beispiel für crowdsec.hub_url ist jetzt
