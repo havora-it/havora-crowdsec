@@ -65,11 +65,11 @@ Nachts 2:40: `sync`; bei neuer Version `mirror/e2e.sh` (Szenario S1 aus `freehol
 
 ## Zweites Ziel: apt.havora-it.de (havora-infra Phase B5)
 
-Nach jedem erfolgreichen `sync` gibt der Workflow den Stand von testing an den Pulp hinter `apt.havora-it.de` weiter:
+Jede Nacht, auch wenn `sync` scheitert, gibt der Workflow den veröffentlichten Stand von testing an den Pulp hinter `apt.havora-it.de` weiter:
 
 | Schritt | Was |
 |---|---|
-| `mirror/havora-mirror export testing <dir>` | lädt jedes Paket aus `…/havora/thirdparty-testing/dists/default/all/binary-{amd64,arm64}/Packages`, prüft SHA256 gegen `Packages` und dass der Hash in der aktuellen Version von `havora-thirdparty-testing` liegt (Pulp-API) |
+| `mirror/havora-mirror export testing <dir>` | lädt jedes Paket aus der Content-App (`$PULP_URL/pulp/content/havora/thirdparty-testing`, ohne Pulp-Zugang), geprüft wie apt: `InRelease` per `gpgv` gegen `share/keyrings/havora-thirdparty.asc`, SHA256 der `Packages`-Datei, SHA256 jedes Pakets |
 | `freehold-ci` `promote/promote_beta.py release havora-thirdparty-testing trixie-testing havora-thirdparty-testing` | Origin `Havora`, Label `havora-thirdparty-testing` im Release (vor dem ersten Upload) |
 | `freehold-ci` `publish/check.sh` | nur Versionen, die dort noch fehlen (jede Version nur einmal) |
 | `bashclub/ci-tools` `pulp-publish@v1` | Repository `havora-thirdparty-testing`, Suite `trixie-testing`, Komponente `main`, Signing Service `havora-apt` |

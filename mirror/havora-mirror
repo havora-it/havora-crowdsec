@@ -12,12 +12,13 @@ Pulp-Objekte (feste Namen, angelegt nach mirror/README.md):
             veröffentlichen und die Pakete einmal abrufen (on_demand → Pulp
             speichert sie)
   promote   stable := testing (gleiche Pakete), veröffentlichen
-  export    Pakete eines Kanals in ein Verzeichnis laden, SHA256 gegen
-            Packages und gegen die Pulp-API geprüft (Weitergabe nach
-            apt.havora-it.de, havora-thirdparty-testing, mirror/README.md)
+  export    Pakete eines Kanals in ein Verzeichnis laden, geprüft wie apt
+            (InRelease per gpgv, Packages, Paket; Weitergabe nach
+            apt.havora-it.de, havora-thirdparty-testing, mirror/README.md);
+            braucht keinen Pulp-Zugang
   status    Pakete in upstream, testing und stable
 
-Nur Standardbibliothek. Zugang: PULP_URL, PULP_USER, PULP_PASSWORD; Signatur:
+Nur Standardbibliothek (export zusätzlich gpg und gpgv). Zugang: PULP_URL, PULP_USER, PULP_PASSWORD; Signatur:
 PULP_SIGNING_SERVICE (pulp_href oder Name). Ergebnis für Forgejo Actions in
 $GITHUB_OUTPUT (changed, testing, stable).
 """
@@ -28,7 +29,9 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -237,28 +240,63 @@ def parse_packages(text):
     return found
 
 
-def cmd_export(pulp, args):
-    """Pakete des Kanals aus der Content-App laden. Jede Datei muss zum
-    SHA256 in Packages passen, und jeder SHA256 muss in der aktuellen Version
-    des Pulp-Repositorys liegen (authentisierte API): So kommt nur weiter,
-    was sync bzw. promote dort abgelegt haben."""
-    repo = pulp.repo(TESTING if args.channel == "testing" else STABLE)
-    known = {p["sha256"] for p in pulp.packages(repo["latest_version_href"])}
-    if not known:
-        raise Error(f"{repo['name']} ist leer")
-    base = f"{pulp.base}/pulp/content/{BASE_PATH}-{args.channel}"
+def release_sha256(text):
+    """SHA256-Abschnitt eines Release → {Pfad: Hash}."""
+    hashes, inside = {}, False
+    for line in text.splitlines():
+        if not line.startswith(" "):
+            inside = line.startswith("SHA256:")
+            continue
+        if inside:
+            h, _, name = line.split()
+            hashes[name] = h
+    return hashes
+
+
+def verify_inrelease(data, keyring):
+    """InRelease mit gpgv gegen keyring (.asc oder binär) prüfen, signierten
+    Text zurückgeben."""
+    with tempfile.TemporaryDirectory() as tmp:
+        ring = keyring
+        if keyring.endswith(".asc"):
+            ring = os.path.join(tmp, "keyring.gpg")
+            r = subprocess.run(["gpg", "--batch", "--dearmor", "-o", ring, keyring], capture_output=True)
+            if r.returncode:
+                raise Error(f"Schlüssel {keyring} nicht lesbar ({r.stderr.decode().strip()[-200:]})")
+        signed = os.path.join(tmp, "Release")
+        r = subprocess.run(["gpgv", "--keyring", ring, "--output", signed, "-"], input=data,
+                           capture_output=True)
+        if r.returncode:
+            raise Error(f"InRelease: Signatur ungültig ({r.stderr.decode().strip()[-300:]})")
+        with open(signed, encoding="utf-8") as f:
+            return f.read()
+
+
+def cmd_export(args):
+    """Pakete des Kanals laden, Kette wie apt: InRelease (gpgv, Schlüssel des
+    Spiegels) → SHA256 der Packages-Datei → SHA256 jedes Pakets. Ohne
+    Pulp-Zugang: liest nur die Content-App (bzw. repo.bashclub.org)."""
+    base = args.base.rstrip("/") if args.base else \
+        f"{os.environ.get('PULP_URL', '').rstrip('/')}/pulp/content/{BASE_PATH}-{args.channel}"
+    if not base.startswith(("http://", "https://")):
+        raise Error("--base oder PULP_URL fehlt")
+    with _get(f"{base}/dists/default/InRelease") as r:
+        hashes = release_sha256(verify_inrelease(r.read(), args.keyring))
     os.makedirs(args.dir, exist_ok=True)
     seen = set()
     for arch in ARCHES:
-        with _get(f"{base}/dists/default/all/binary-{arch}/Packages") as r:
-            entries = parse_packages(r.read().decode())
-        for name, sha in entries:
+        rel = f"all/binary-{arch}/Packages"
+        if rel not in hashes:
+            continue
+        with _get(f"{base}/dists/default/{rel}") as r:
+            data = r.read()
+        if hashlib.sha256(data).hexdigest() != hashes[rel]:
+            raise Error(f"{rel}: SHA256 passt nicht zu InRelease")
+        for name, sha in parse_packages(data.decode()):
             # Architecture all steht in jeder Packages-Datei
             if name in seen:
                 continue
             seen.add(name)
-            if sha not in known:
-                raise Error(f"{name}: SHA256 nicht in {repo['name']} (Publikation veraltet?)")
             target = os.path.join(args.dir, os.path.basename(name))
             h = hashlib.sha256()
             with _get(f"{base}/{name}") as r, open(target + ".part", "wb") as f:
@@ -345,12 +383,17 @@ def main(argv=None):
     p = sub.add_parser("export", help="Pakete eines Kanals geprüft in ein Verzeichnis laden")
     p.add_argument("channel", choices=("testing", "stable"))
     p.add_argument("dir")
+    p.add_argument("--base", help="Adresse des Kanals (Standard: $PULP_URL/pulp/content/havora/thirdparty-<kanal>)")
+    p.add_argument("--keyring", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "share",
+                                                     "keyrings", "havora-thirdparty.asc"),
+                   help="Schlüssel des Spiegels (Standard: share/keyrings/havora-thirdparty.asc)")
     sub.add_parser("status", help="Stand anzeigen")
     args = parser.parse_args(argv)
     try:
+        if args.command == "export":
+            return cmd_export(args)
         pulp = Pulp()
-        return {"sync": cmd_sync, "promote": cmd_promote, "export": cmd_export,
-                "status": cmd_status}[args.command](pulp, args)
+        return {"sync": cmd_sync, "promote": cmd_promote, "status": cmd_status}[args.command](pulp, args)
     except Error as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1

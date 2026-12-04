@@ -50,7 +50,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends \
-            python3 ca-certificates git openssh-client curl jq dpkg >/dev/null
+            python3 ca-certificates git openssh-client curl jq dpkg gpg gpgv >/dev/null
       - uses: actions/checkout@v4
       - name: Zugang zu Pulp
         id: zugang
@@ -98,14 +98,15 @@ jobs:
           PULP_SIGNING_SERVICE: ${{ secrets.PULP_SIGNING_SERVICE }}
         run: python3 mirror/havora-mirror promote
       # --- apt.havora-it.de: havora-thirdparty-testing -------------------------
-      # Nach jedem erfolgreichen sync, nicht nur bei Änderung: check.sh lädt
-      # nur Versionen hoch, die dort noch fehlen (holt also auch einen
-      # gescheiterten Lauf nach). Die Pakete kommen aus dem Übergangs-Pulp
-      # (export prüft SHA256 gegen Packages und die Pulp-API), Pulp auf
-      # apt.havora-it.de bekommt dieselben Bytes.
+      # Jede Nacht, auch wenn sync scheitert (Stand von testing bleibt dann
+      # der letzte veröffentlichte): check.sh lädt nur Versionen hoch, die
+      # dort noch fehlen, holt also auch einen gescheiterten Lauf nach. Die
+      # Pakete kommen aus der Content-App des Übergangs-Pulp, geprüft wie
+      # apt (export: InRelease per gpgv mit share/keyrings/havora-thirdparty.asc,
+      # Packages, Paket); Pulp auf apt.havora-it.de bekommt dieselben Bytes.
       - name: Zugang zu apt.havora-it.de
         id: havora
-        if: steps.sync.outcome == 'success'
+        if: always() && steps.zugang.outputs.ok == 'true'
         env:
           HAVORA_PULP_URL: ${{ secrets.HAVORA_PULP_URL }}
         run: |
@@ -117,11 +118,9 @@ jobs:
           fi
       - name: testing exportieren, freehold-ci holen
         id: export
-        if: steps.havora.outputs.ok == 'true'
+        if: always() && steps.havora.outputs.ok == 'true'
         env:
           PULP_URL: ${{ secrets.PULP_URL }}
-          PULP_USER: ${{ secrets.PULP_USER }}
-          PULP_PASSWORD: ${{ secrets.PULP_PASSWORD }}
           TOKEN: ${{ secrets.FREEHOLD_CI_TOKEN }}
         run: |
           if [ -z "$TOKEN" ]; then echo "::error::Org-Secret FREEHOLD_CI_TOKEN fehlt"; exit 1; fi
@@ -133,7 +132,8 @@ jobs:
       # vor dem Upload, damit schon die erste Publikation sie trägt. Rechte
       # des Repository-Owners (ci-upload) reichen.
       - name: Origin und Label in havora-thirdparty-testing
-        if: steps.export.outcome == 'success'
+        id: release
+        if: always() && steps.export.outcome == 'success'
         env:
           PULP_URL: ${{ secrets.HAVORA_PULP_URL }}
           PULP_USER: ${{ secrets.HAVORA_PULP_USER }}
@@ -142,7 +142,7 @@ jobs:
         run: python3 .freehold-ci/promote/promote_beta.py release havora-thirdparty-testing trixie-testing havora-thirdparty-testing
       - name: Vorprüfung havora-thirdparty-testing (jede Version nur einmal)
         id: check-havora
-        if: steps.export.outcome == 'success'
+        if: always() && steps.release.outcome == 'success'
         env:
           PULP_URL: ${{ secrets.HAVORA_PULP_URL }}
           PULP_USER: ${{ secrets.HAVORA_PULP_USER }}
@@ -153,7 +153,7 @@ jobs:
           OUT: .thirdparty-testing-neu
         run: bash .freehold-ci/publish/check.sh
       - name: testing → apt.havora-it.de/thirdparty-testing
-        if: steps.check-havora.outputs.publish == 'true'
+        if: always() && steps.check-havora.outputs.publish == 'true'
         uses: https://code.bashclub.org/bashclub/ci-tools/pulp-publish@v1
         with:
           channel: testing
