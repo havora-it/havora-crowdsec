@@ -63,9 +63,22 @@ Nachts 2:40: `sync`; bei neuer Version `mirror/e2e.sh` (Szenario S1 aus `freehol
 | `E2E_SSH_KEY` (Secret), `E2E_HOST`, `E2E_INPUT` (Variablen) | Zugang zum Proxmox-Host und ein Eingabe-Verzeichnis für `run-s1.sh` mit den aktuellen Havora-Paketen; solange es kein Havora-apt-Repo gibt, muss es jemand aktuell halten |
 | Runner `debian-13` | muss `PULP_URL` (intern, `http://192.168.221.6:8080`) erreichen |
 
-## Wechsel auf apt.havora-it.de
+## Zweites Ziel: apt.havora-it.de (havora-infra Phase B5)
 
-Caddy auf dem Pulp-Server: `apt.havora-it.de { import pulp /pulp/content/havora }` (dann `https://apt.havora-it.de/thirdparty-stable`). Auf den Servern genügt `crowdsec.apt.uri` in der Antwortdatei bzw. eine neue Vorgabe im Schema. Bekommt `apt.havora-it.de` einen eigenen Schlüssel (ADR 0019), liefert `havora-crowdsec` ihn in `/usr/share/keyrings/havora-thirdparty.asc` mit (in der Übergangszeit beide Schlüssel in der Datei).
+Jede Nacht, auch wenn `sync` scheitert, gibt der Workflow den veröffentlichten Stand von testing an den Pulp hinter `apt.havora-it.de` weiter:
+
+| Schritt | Was |
+|---|---|
+| `mirror/havora-mirror export testing <dir>` | lädt jedes Paket aus der Content-App (`$PULP_URL/pulp/content/havora/thirdparty-testing`, ohne Pulp-Zugang), geprüft wie apt: `InRelease` per `gpgv` gegen `share/keyrings/havora-thirdparty.asc`, SHA256 der `Packages`-Datei, SHA256 jedes Pakets |
+| `freehold-ci` `promote/promote_beta.py release havora-thirdparty-testing trixie-testing havora-thirdparty-testing` | Origin `Havora`, Label `havora-thirdparty-testing` im Release (vor dem ersten Upload) |
+| `freehold-ci` `publish/check.sh` | nur Versionen, die dort noch fehlen (jede Version nur einmal) |
+| `bashclub/ci-tools` `pulp-publish@v1` | Repository `havora-thirdparty-testing`, Suite `trixie-testing`, Komponente `main`, Signing Service `havora-apt` |
+
+Ergebnis: `https://apt.havora-it.de/thirdparty-testing/dists/trixie-testing/` (Havora-Schlüssel, Unterschlüssel apt `74F33C14BF4C1605B987512DFA6EF350F69278A8`). Von dort holt die Freigabe beta (`freehold-ci`, Workflow „Freigabe beta“, `SOURCES` mit `thirdparty-testing:trixie-testing`) crowdsec und den Bouncer nach **`havora-beta`**: Beta-Server haben nur die eine Quelle `/beta` (havora-infra Bauplan Abschnitt 3), ein `thirdparty-beta` gibt es nicht.
+
+Secrets (Org `freehold-office`, wie die Modul-Workflows nach B5): `HAVORA_PULP_URL`, `HAVORA_PULP_USER` (`ci-upload`, braucht `deb.aptrepository_owner` auf `havora-thirdparty-testing`), `HAVORA_PULP_PASSWORD`, `HAVORA_PULP_SIGNING_SERVICE`, dazu `FREEHOLD_CI_TOKEN`. Ohne `HAVORA_PULP_URL` überspringt der Workflow das zweite Ziel mit Hinweis. Ältere Versionen bleiben dort liegen (kein `KEEP` wie im Übergangs-Pulp); `promote` (testing → stable) betrifft nur den Übergangs-Pulp, `thirdparty-stable` auf `apt.havora-it.de` folgt mit Stufe 2.
+
+Server mit `crowdsec.apt.uri` auf dem Übergangs-Pulp (`repo.bashclub.org/havora/thirdparty-*`, Suite `default`, bashclub-Schlüssel in `/usr/share/keyrings/havora-thirdparty.asc`) bleiben unverändert. Eine eigene Quelle unter `apt.havora-it.de` verträgt sich nicht mit dem heutigen Pinning: `havora-thirdparty.pref` sperrt alles vom Host der Quelle außer crowdsec und dem Bouncer (`Pin: origin`), das träfe dann auch die Havora-Pakete aus `/testing` bzw. `/beta`.
 
 ## Hub-Spiegel (havora-hub-mirror)
 
