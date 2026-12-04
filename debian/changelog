@@ -4,7 +4,7 @@ havora-crowdsec (0.6.0) unstable; urgency=medium
     crowdsec.apt.source (auto, havora, mirror), Vorgabe auto. Server der
     Kanäle beta und stable beziehen crowdsec und den Bouncer aus der
     Havora-Quelle des Kanals. Es gibt keine eigene Quelle mehr; das Pinning
-    ist release o=Havora 990, Debians crowdsec nie. Updates folgen
+    ist release o=Havora 990, crowdsec aus Debian nie. Updates folgen
     updates.apply wie die Havora-Pakete.
   * Testserver auf apt.havora-it.de/testing beziehen beide aus
     apt.havora-it.de/thirdparty-testing (trixie-testing, main, Schlüssel aus
