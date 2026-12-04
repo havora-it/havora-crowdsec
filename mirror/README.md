@@ -1,6 +1,6 @@
 # Spiegel für crowdsec, den nftables-Bouncer und den CrowdSec-Hub
 
-ADR 0023, Option A3: Die Upstream-Pakete `crowdsec` und `crowdsec-firewall-bouncer-nftables` (packagecloud, MIT) kommen nicht direkt auf die Kundenserver, sondern über Pulp. Neue Versionen landen erst in **testing**, nach der E2E-Prüfung in **stable**. Kundenserver beziehen stable (`crowdsec.apt.uri`) und installieren Updates mit unattended-upgrades.
+ADR 0023, Option A3: Die Upstream-Pakete `crowdsec` und `crowdsec-firewall-bouncer-nftables` (packagecloud, MIT) kommen nicht direkt auf die Kundenserver, sondern über Pulp. Neue Versionen landen erst in **testing**, nach der E2E-Prüfung in **stable**. Server auf dem Übergangs-Pulp beziehen stable (`crowdsec.apt`); Server der Kanäle beta und stable beziehen crowdsec aus der Havora-Quelle ihres Kanals (README des Repos, „Paketquelle und Updates“).
 
 ## Pulp-Objekte (angelegt 2026-10-29)
 
@@ -76,9 +76,9 @@ Jede Nacht, auch wenn `sync` scheitert, gibt der Workflow den veröffentlichten 
 
 Ergebnis: `https://apt.havora-it.de/thirdparty-testing/dists/trixie-testing/` (Havora-Schlüssel, Unterschlüssel apt `74F33C14BF4C1605B987512DFA6EF350F69278A8`). Von dort holt die Freigabe beta (`freehold-ci`, Workflow „Freigabe beta“, `SOURCES` mit `thirdparty-testing:trixie-testing`) crowdsec und den Bouncer nach **`havora-beta`**: Beta-Server haben nur die eine Quelle `/beta` (havora-infra Bauplan Abschnitt 3), ein `thirdparty-beta` gibt es nicht.
 
-Secrets (Org `freehold-office`, wie die Modul-Workflows nach B5): `HAVORA_PULP_URL`, `HAVORA_PULP_USER` (`ci-upload`, braucht `deb.aptrepository_owner` auf `havora-thirdparty-testing`), `HAVORA_PULP_PASSWORD`, `HAVORA_PULP_SIGNING_SERVICE`, dazu `FREEHOLD_CI_TOKEN`. Ohne `HAVORA_PULP_URL` überspringt der Workflow das zweite Ziel mit Hinweis. Ältere Versionen bleiben dort liegen (kein `KEEP` wie im Übergangs-Pulp); `promote` (testing → stable) betrifft nur den Übergangs-Pulp, `thirdparty-stable` auf `apt.havora-it.de` folgt mit Stufe 2.
+Secrets (Org `freehold-office`, wie die Modul-Workflows nach B5): `HAVORA_PULP_URL`, `HAVORA_PULP_USER` (`ci-upload`, braucht `deb.aptrepository_owner` auf `havora-thirdparty-testing`), `HAVORA_PULP_PASSWORD`, `HAVORA_PULP_SIGNING_SERVICE`, dazu `FREEHOLD_CI_TOKEN`. Ohne `HAVORA_PULP_URL` überspringt der Workflow das zweite Ziel mit Hinweis. Ältere Versionen bleiben dort liegen (kein `KEEP` wie im Übergangs-Pulp); `promote` (testing → stable) betrifft nur den Übergangs-Pulp.
 
-Server mit `crowdsec.apt.uri` auf dem Übergangs-Pulp (`repo.bashclub.org/havora/thirdparty-*`, Suite `default`, bashclub-Schlüssel in `/usr/share/keyrings/havora-thirdparty.asc`) bleiben unverändert. Eine eigene Quelle unter `apt.havora-it.de` verträgt sich nicht mit dem heutigen Pinning: `havora-thirdparty.pref` sperrt alles vom Host der Quelle außer crowdsec und dem Bouncer (`Pin: origin`), das träfe dann auch die Havora-Pakete aus `/testing` bzw. `/beta`.
+Server: Auf Testservern mit der Havora-Quelle `apt.havora-it.de/testing` wählt `crowdsec.apt.source: auto` diese Quelle (Pin per Release `o=Havora,l=havora-thirdparty-testing`, Schlüssel aus `havora-archive-keyring`). Server der Kanäle beta und stable beziehen crowdsec aus der Havora-Quelle des Kanals (Freigabe `promote_beta.py`, später stable); ein eigenes thirdparty-stable auf `apt.havora-it.de` gibt es nicht (Entscheidung 2026-12-04). Server auf dem Übergangs-Pulp bleiben bei `repo.bashclub.org/havora/thirdparty-*` mit dem bashclub-Schlüssel.
 
 ## Hub-Spiegel (havora-hub-mirror)
 

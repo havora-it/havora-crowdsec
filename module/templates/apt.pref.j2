@@ -1,11 +1,23 @@
-{%- set host = config.crowdsec.apt.uri.split("/")[2] -%}
+{%- import "_apt.j2" as apt -%}
 # Von havora verwaltet (Modul crowdsec, crowdsec.apt) – nicht von Hand ändern.
-# Aus dem Spiegel {{ host }} nur crowdsec und den Bouncer, auch wenn Debian
+{% if apt.mode == "havora" -%}
+# crowdsec und den Bouncer nur aus der Havora-Quelle des Kanals, auch wenn
+# Debian eine neuere Version hätte; Debians crowdsec nie.
+Package: crowdsec crowdsec-firewall-bouncer-nftables
+Pin: release o=Havora
+Pin-Priority: 990
+
+Package: crowdsec crowdsec-firewall-bouncer-nftables
+Pin: release o=Debian
+Pin-Priority: -1
+{% else -%}
+# Aus dem Spiegel {{ apt.host }} nur crowdsec und den Bouncer, auch wenn Debian
 # eine neuere Version hätte; alles andere von dort nie.
 Package: *
-Pin: origin "{{ host }}"
+Pin: {{ apt.pin }}
 Pin-Priority: -1
 
 Package: crowdsec crowdsec-firewall-bouncer-nftables
-Pin: origin "{{ host }}"
+Pin: {{ apt.pin }}
 Pin-Priority: 990
+{% endif -%}

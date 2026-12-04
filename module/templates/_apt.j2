@@ -1,0 +1,45 @@
+{#- Gemeinsame Auswahl der Paketquelle für crowdsec und den Bouncer
+    (crowdsec.apt; importiert von apt.sources.j2, apt.pref.j2,
+    apt.unattended.j2). Entscheidung 2026-12-04:
+    - havora: Server der Kanäle beta und stable beziehen beide Pakete aus der
+      Havora-Quelle des Kanals (havora.sources), keine eigene Quelle, Pin
+      release o=Havora 990.
+    - mirror: eigene Quelle. Kanal testing auf apt.havora-it.de →
+      apt.havora-it.de/thirdparty-testing mit dem Havora-Schlüssel
+      (havora-archive-keyring); Übergangs-Pulp bzw. ohne Kanal → Spiegel
+      repo.bashclub.org mit dem bashclub-Schlüssel (havora-thirdparty.asc).
+    source: auto wählt nach facts.havora_apt_channel (havora-core ab
+    0.172.5); eine eigene uri außerhalb des Übergangs-Pulp bleibt. -#}
+{%- set a = config.crowdsec.apt -%}
+{%- set legacy_prefix = "https://repo.bashclub.org/havora/thirdparty-" -%}
+{%- set channel = facts.get("havora_apt_channel") -%}
+{%- set own_uri = a.get("uri") and not a.get("uri").startswith(legacy_prefix) -%}
+{%- set source = a.get("source", "auto") -%}
+{%- if source == "havora" or (source == "auto" and not own_uri and channel in ("beta", "stable")) -%}
+  {%- set mode = "havora" -%}
+{%- else -%}
+  {%- set mode = "mirror" -%}
+{%- endif -%}
+{%- if mode == "mirror" and source == "auto" and not own_uri and channel == "testing" -%}
+  {%- set uri = "https://apt.havora-it.de/thirdparty-testing" -%}
+  {%- set suite = "trixie-testing" -%}
+  {%- set components = "main" -%}
+  {%- set signed_by = "/usr/share/keyrings/havora-archive-keyring.gpg" -%}
+{%- else -%}
+  {%- set uri = a.get("uri") or legacy_prefix ~ "stable" -%}
+  {%- set suite = a.get("suite") or "default" -%}
+  {%- set components = a.get("components") or "all" -%}
+  {%- set signed_by = a.get("signed_by") or "/usr/share/keyrings/havora-thirdparty.asc" -%}
+{%- endif -%}
+{%- set host = uri.split("/")[2] -%}
+{#- Quelle unter apt.havora-it.de: Pin per Release (Origin Havora, Label
+    havora-<pfad>, z. B. havora-thirdparty-testing), nicht per Host – das
+    sperrte sonst auch die Havora-Pakete aus /testing bzw. /beta -#}
+{%- if host == "apt.havora-it.de" -%}
+  {%- set pin = "release o=Havora,l=havora-" ~ uri.split("/", 3)[3].strip("/").replace("/", "-") -%}
+{%- else -%}
+  {%- set pin = 'origin "' ~ host ~ '"' -%}
+{%- endif -%}
+{#- Updates aus der Havora-Quelle folgen updates.apply wie die havora-Pakete
+    (51havora-updates bzw. havora apply-auto window), kein eigenes Muster -#}
+{%- set own_updates = mode == "mirror" and host != "apt.havora-it.de" -%}

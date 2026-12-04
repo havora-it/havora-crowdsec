@@ -1,3 +1,27 @@
+havora-crowdsec (0.6.0) unstable; urgency=medium
+
+  * Paketquelle nach Kanal (Entscheidung 2026-12-04): Neues Feld
+    crowdsec.apt.source (auto, havora, mirror), Vorgabe auto. Server der
+    Kanäle beta und stable beziehen crowdsec und den Bouncer aus der
+    Havora-Quelle des Kanals. Es gibt keine eigene Quelle mehr; das Pinning
+    ist release o=Havora 990, crowdsec aus Debian nie. Updates folgen
+    updates.apply wie die Havora-Pakete.
+  * Testserver auf apt.havora-it.de/testing beziehen beide aus
+    apt.havora-it.de/thirdparty-testing (trixie-testing, main, Schlüssel aus
+    havora-archive-keyring), gepinnt per Release
+    (o=Havora,l=havora-thirdparty-testing) statt per Host.
+  * Server auf dem Übergangs-Pulp bleiben beim Spiegel repo.bashclub.org mit
+    havora-thirdparty.asc. Den Kanal liefert der Fakt havora_apt_channel
+    (havora-core >= 0.172.5).
+  * Bestehende Server stellt havora apply um. uri, suite, components und
+    signed_by haben keine Vorgabe mehr; Adressen des Übergangs-Pulp gelten
+    bei auto nicht als eigene Wahl.
+  * upstream/apt-source.sh schreibt vor der ersten Installation dieselben
+    Dateien (CROWDSEC_APT_SOURCE, Standard auto nach havora.sources).
+  * havora.json: apt_source, apt_uri nur beim Spiegel.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 04 Dec 2026 16:30:00 +0100
+
 havora-crowdsec (0.5.3) unstable; urgency=medium
 
   * Spiegel, Hub (freehold-crowdsec#25): Der Upload nach Pulp scheiterte

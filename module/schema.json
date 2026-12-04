@@ -106,31 +106,37 @@
         "apt": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Paketquelle für crowdsec und crowdsec-firewall-bouncer-nftables: Spiegel von Spille IT (Pulp, ADR 0023), nur diese Pakete per Apt-Pinning, automatische Updates über unattended-upgrades",
+          "description": "Paketquelle für crowdsec und crowdsec-firewall-bouncer-nftables. Server der Kanäle beta und stable beziehen beide aus der Havora-Quelle des Kanals (Pin auf Origin Havora); Testserver auf apt.havora-it.de/testing aus apt.havora-it.de/thirdparty-testing; Server auf dem Übergangs-Pulp aus dem Spiegel von Spille IT (ADR 0023). Nur diese Pakete per Apt-Pinning",
           "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "havora",
+                "mirror"
+              ],
+              "default": "auto",
+              "description": "Quelle von crowdsec und dem Bouncer: auto = nach dem Kanal der Havora-Quelle (havora.sources): beta und stable → havora, testing auf apt.havora-it.de → Spiegel apt.havora-it.de/thirdparty-testing, sonst Spiegel von Spille IT; havora = aus der Havora-Quelle des Kanals, keine eigene Quelle; mirror = eigene Quelle aus uri, suite, components, signed_by. Eine eigene uri (nicht repo.bashclub.org/havora/thirdparty-…) gilt auch bei auto"
+            },
             "uri": {
               "type": "string",
               "pattern": "^https://[^/]+(/.*)?$",
-              "default": "https://repo.bashclub.org/havora/thirdparty-stable",
-              "description": "Adresse des Spiegels (später apt.havora-it.de); …/thirdparty-testing nur für Testserver"
+              "description": "Adresse eines eigenen Spiegels (bei source: mirror bzw. auto ohne Kanal); ohne Angabe https://repo.bashclub.org/havora/thirdparty-stable"
             },
             "suite": {
-              "description": "Suite der Paketquelle; der Spiegel von Spille IT (Pulp) nutzt default",
+              "description": "Suite des eigenen Spiegels; ohne Angabe default (Pulp im einfachen Modus)",
               "type": "string",
-              "pattern": "^[a-z0-9.~+-]+$",
-              "default": "default"
+              "pattern": "^[a-z0-9.~+-]+$"
             },
             "components": {
-              "description": "Komponenten der Paketquelle (durch Leerzeichen getrennt); der Spiegel von Spille IT nutzt all",
+              "description": "Komponenten des eigenen Spiegels (durch Leerzeichen getrennt); ohne Angabe all",
               "type": "string",
-              "pattern": "^[a-z0-9 -]+$",
-              "default": "all"
+              "pattern": "^[a-z0-9 -]+$"
             },
             "signed_by": {
               "type": "string",
               "pattern": "^/",
-              "default": "/usr/share/keyrings/havora-thirdparty.asc",
-              "description": "Öffentlicher Schlüssel der Signatur (liefert havora-crowdsec mit)"
+              "description": "Öffentlicher Schlüssel des eigenen Spiegels; ohne Angabe /usr/share/keyrings/havora-thirdparty.asc (liefert havora-crowdsec mit)"
             }
           }
         }
