@@ -1,3 +1,10 @@
+havora-crowdsec (0.6.2) unstable; urgency=medium
+
+  * Paket: Maintainer-Adresse in debian/control auf die Adresse von Spille
+    IT umgestellt.
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Wed, 16 Dec 2026 00:50:31 +0100
+
 havora-crowdsec (0.6.1) unstable; urgency=medium
 
   * Hub-Spiegel: Endstand gegen die neueste Repository-Version rechnen
