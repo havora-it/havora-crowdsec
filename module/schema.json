@@ -37,6 +37,11 @@
           "default": "4h",
           "description": "Sperrdauer lokaler Szenarien (profiles.yaml)"
         },
+        "login_ban_duration": {
+          "$ref": "#/$defs/crowdsec_duration",
+          "default": "10m",
+          "description": "Sperrdauer nach zu vielen Fehlanmeldungen von einer Adresse (Szenarien havora/<modul>-login-bf, z. B. Anmeldung an Authelia). Kurz, weil auch Menschen mit Tippfehlern gesperrt werden; Adressen aus dem VPN, access.internal_networks und crowdsec.allowlist sperrt CrowdSec nie"
+        },
         "allowlist": {
           "type": "array",
           "uniqueItems": true,

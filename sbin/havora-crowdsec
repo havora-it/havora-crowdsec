@@ -662,19 +662,33 @@ def sync_bouncer():
     return True
 
 
-def hub_wanted():
-    items = []
+def hub_entries():
+    """Hub-Einträge der Module: (gewünscht, zu entfernen).
+
+    Je Zeile '<typ> <name>' bzw. 'remove <typ> <name>' (ab 0.7.0): Ein Modul
+    ersetzt so einen Hub-Eintrag durch eigene Dateien (z. B. havora-identity
+    die Collection LePresidente/authelia). Wünscht ein anderes Modul denselben
+    Eintrag, bleibt er.
+    """
+    items, remove = [], []
     for f in sorted(path(MODULES_DIR).glob("*/crowdsec/hub.txt")):
         for n, line in enumerate(f.read_text().splitlines(), 1):
             line = line.split("#", 1)[0].strip()
             if not line:
                 continue
             parts = line.split()
+            target = items
+            if len(parts) == 3 and parts[0] == "remove":
+                target, parts = remove, parts[1:]
             if len(parts) != 2 or parts[0] not in HUB_TYPES:
-                raise Error(f"{f}:{n}: erwartet '<typ> <name>', typ: {', '.join(HUB_TYPES)}")
-            if tuple(parts) not in items:
-                items.append(tuple(parts))
-    return items
+                raise Error(f"{f}:{n}: erwartet '[remove] <typ> <name>', typ: {', '.join(HUB_TYPES)}")
+            if tuple(parts) not in target:
+                target.append(tuple(parts))
+    return items, [r for r in remove if r not in items]
+
+
+def hub_wanted():
+    return hub_entries()[0]
 
 
 # Kurz nach dem Start von unbound liefert DNS zeitweise Fehler ("server
@@ -703,13 +717,25 @@ def hub_cscli(*args, sleep=time.sleep):
 
 
 def sync_hub():
-    """Fehlende Hub-Einträge installieren (braucht dann das Hub-CDN)."""
-    wanted = hub_wanted()
+    """Fehlende Hub-Einträge installieren (braucht dann das Hub-CDN),
+    abgelöste entfernen (ohne Netz)."""
+    wanted, remove = hub_entries()
+    changed = False
+    for kind in HUB_TYPES:
+        names = [n for k, n in remove if k == kind]
+        if not names:
+            continue
+        installed = cscli_json(kind, "list") or {}
+        have = {i["name"] for i in installed.get(kind) or [] if i.get("installed", True)}
+        found = [n for n in names if n in have]
+        if found:
+            cscli(kind, "remove", *found)
+            log(f"Hub: {kind} {', '.join(found)} entfernt (von einem Modul abgelöst)")
+            changed = True
     if not wanted:
-        return False
+        return changed
     if not path(HUB_INDEX).is_file():
         hub_cscli("hub", "update")
-    changed = False
     for kind in HUB_TYPES:
         names = [n for k, n in wanted if k == kind]
         if not names:

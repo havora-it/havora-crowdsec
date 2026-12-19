@@ -1,3 +1,15 @@
+havora-crowdsec (0.7.0) unstable; urgency=medium
+
+  * Sperre nach Fehlanmeldungen (Entscheidung Thorsten 2026-12-19): neues
+    Profil havora_login_remediation vor dem Standardprofil für die
+    Szenarien havora/<modul>-login-bf (Authelia: havora-identity 0.61.0),
+    Sperrdauer crowdsec.login_ban_duration (Vorgabe 10m) statt 4h.
+  * hub.txt: Zeilen "remove <typ> <name>" entfernen einen Hub-Eintrag, den
+    ein Modul durch eigene Parser und Szenarien ersetzt (sofern kein
+    anderes Modul ihn wünscht).
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Sat, 19 Dec 2026 14:30:00 +0100
+
 havora-crowdsec (0.6.2) unstable; urgency=medium
 
   * Paket: Maintainer-Adresse in debian/control auf die Adresse von Spille

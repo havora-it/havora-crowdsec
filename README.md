@@ -42,7 +42,7 @@ Hub-Inhalte (Community-Parser und -Szenarien, MIT) kommen nach Vorgabe (`crowdse
 | Dataset für die LAPI-Datenbank (SQLite mit WAL) und den Stand der Listen | `rpool/hv/crowdsec` (recordsize 16K) → `/srv/hv/crowdsec` |
 | Overlay der Paketkonfiguration: LAPI `127.0.0.1:8180`, Prometheus `127.0.0.1:6060`, Journal statt Logdatei, Central API nur mit `crowdsec.central_api`, fester Hub-Zweig ohne `crowdsec.version_check` | `/etc/crowdsec/config.yaml.local` |
 | Paketquelle, Pinning, unattended-upgrades (`crowdsec.apt`) | `/etc/apt/{sources.list.d,preferences.d,apt.conf.d}/…havora-thirdparty…` |
-| Profile mit `crowdsec.ban_duration` (Vorgabe 4h), Console-Freigaben aus | `/etc/havora/crowdsec/{profiles,console}.yaml` |
+| Profile: Fehlanmeldungen (Szenarien `havora/<modul>-login-bf`) mit `crowdsec.login_ban_duration` (Vorgabe 10m), sonst `crowdsec.ban_duration` (Vorgabe 4h); Console-Freigaben aus | `/etc/havora/crowdsec/{profiles,console}.yaml` |
 | SSH-Erfassung über das Journal (`_SYSTEMD_UNIT=ssh.service`) | `/etc/crowdsec/acquis.d/havora-host.yaml` |
 | Bouncer: LAPI 8180, eigener Schlüssel (Secret `crowdsec_bouncer_key`), Modus nftables | `/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.local` (0600) |
 | Drop-ins: Start erst nach dem Entsperren, Härtung, `MemoryHigh`/`MemoryMax`; Hub-Update nach `crowdsec.hub_update` | `/etc/systemd/system/{crowdsec,crowdsec-firewall-bouncer,crowdsec-hubupdate,havora-unlock}.service.d/` |
@@ -63,9 +63,13 @@ Oneshot `havora-crowdsec-sync.service`, den `apply` bei Änderungen an `havora.j
 - entfernt `acquis.d/setup.*.yaml` aus `cscli setup` des Pakets (Erfassung kommt nur aus den Modulen),
 - Central API: bei `central_api: false` keine Zugangsdaten; bei `true` nur ein Hinweis, falls nicht angemeldet (anmelden nie automatisch, sondern `havora-crowdsec enroll`),
 - Maschine `havora` und Bouncer `havora-firewall` in der LAPI (die Datenbank liegt nicht mehr dort, wo das Paket sie angelegt hat),
-- fehlende Hub-Einträge der Module (`<modul>/crowdsec/hub.txt`, hier `crowdsecurity/linux`, `crowdsecurity/sshd`) vom Hub-CDN,
+- fehlende Hub-Einträge der Module (`<modul>/crowdsec/hub.txt`, hier `crowdsecurity/linux`, `crowdsecurity/sshd`) vom Hub-CDN; Zeilen `remove <typ> <name>` (ab 0.7.0) entfernen einen Eintrag, den ein Modul durch eigene Dateien ersetzt (z. B. havora-identity die Collection `LePresidente/authelia`), sofern kein anderes Modul ihn wünscht,
 - startet die Engine neu, falls sie noch mit der Paketkonfiguration läuft,
 - gleicht die LAPI-Allowlist `havora` ab.
+
+### Sperre nach Fehlanmeldungen (ab 0.7.0)
+
+Entscheidung Thorsten 2026-12-19: Die Anmeldesperre ist Aufgabe von CrowdSec, sichtbar und vorführbar. Module liefern Parser und Szenario `havora/<modul>-login-bf` (Authelia: havora-identity ≥ 0.61.0, 6 Fehlversuche in 2 min je Adresse). Das Profil `havora_login_remediation` steht vor dem Standardprofil und sperrt diese Adressen nur `crowdsec.login_ban_duration` (Vorgabe 10 min): lang genug, dass Raten nichts bringt (höchstens etwa 6 Versuche je 12 min und Adresse), kurz genug für Menschen mit Tippfehlern. Was im Browser zu sehen ist, liefert havora-proxy (Bouncer in Caddy; eine Sperre der Firewall zeigt keine Seite, die Verbindung läuft ins Leere). Adressen der Allowlist (unten) sperrt auch dieses Szenario nie.
 
 ### Allowlist (Aussperrschutz)
 
@@ -132,6 +136,7 @@ crowdsec:
     # components: all
     # signed_by: /usr/share/keyrings/havora-thirdparty.asc
   ban_duration: 4h
+  login_ban_duration: 10m  # Vorgabe; Szenarien havora/<modul>-login-bf
   allowlist: [198.51.100.20]
   default_blocklists: {spamhaus-drop: true, spamhaus-dropv6: true, feodo: false, blocklist-de: false}
   blocklists:

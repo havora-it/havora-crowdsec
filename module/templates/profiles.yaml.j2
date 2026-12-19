@@ -1,5 +1,16 @@
 # Von havora verwaltet (Modul crowdsec) – nicht von Hand ändern.
-# Sperrdauer lokaler Szenarien: crowdsec.ban_duration
+# Sperrdauer lokaler Szenarien: crowdsec.ban_duration; Fehlanmeldungen
+# (Szenarien havora/<modul>-login-bf, z. B. Authelia aus havora-identity):
+# crowdsec.login_ban_duration. Kurz, weil hier auch Menschen landen, die
+# sich vertippen; gegen Raten reicht sie trotzdem.
+name: havora_login_remediation
+filters:
+  - Alert.Remediation == true && Alert.GetScope() == "Ip" && Alert.GetScenario() startsWith "havora/" && Alert.GetScenario() endsWith "-login-bf"
+decisions:
+  - type: ban
+    duration: {{ config.crowdsec.login_ban_duration }}
+on_success: break
+---
 name: default_ip_remediation
 filters:
   - Alert.Remediation == true && Alert.GetScope() == "Ip"
