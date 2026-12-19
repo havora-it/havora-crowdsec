@@ -161,10 +161,37 @@ def test_hub_eintraege_der_module(hc, fake_run, tmp_path):
     assert fake_run.commands("cscli", "hub", "update") == []
 
 
+def test_hub_entfernt_abgeloeste(hc, fake_run, tmp_path):
+    """remove <typ> <name>: ein Modul ersetzt einen Hub-Eintrag (ab 0.7.0)."""
+    ident = tmp_path / "usr/share/havora/modules/identity/crowdsec"
+    ident.mkdir(parents=True)
+    (ident / "hub.txt").write_text("remove collections LePresidente/authelia\nremove scenarios crowdsecurity/x\n")
+    other = tmp_path / "usr/share/havora/modules/mail/crowdsec"
+    other.mkdir(parents=True)
+    # Wünscht ein anderes Modul den Eintrag, bleibt er
+    (other / "hub.txt").write_text("scenarios crowdsecurity/x\n")
+    assert hc.hub_entries() == ([("scenarios", "crowdsecurity/x")], [("collections", "LePresidente/authelia")])
+    (tmp_path / "etc/crowdsec/hub").mkdir(parents=True)
+    (tmp_path / "etc/crowdsec/hub/.index.json").write_text("{}")
+    fake_run.respond(["cscli", "collections", "list"], json.dumps({"collections": [{"name": "LePresidente/authelia"}]}))
+    fake_run.respond(["cscli", "scenarios", "list"], json.dumps({"scenarios": [{"name": "crowdsecurity/x"}]}))
+    assert hc.sync_hub() is True
+    assert fake_run.commands("cscli", "collections", "remove") == [["cscli", "collections", "remove", "LePresidente/authelia"]]
+    assert fake_run.commands("cscli", "scenarios", "remove") == []
+    # Schon entfernt: nichts zu tun
+    fake_run.calls.clear()
+    fake_run.respond(["cscli", "collections", "list"], json.dumps({"collections": []}))
+    assert hc.sync_hub() is False
+    assert fake_run.commands("cscli", "collections", "remove") == []
+
+
 def test_hub_txt_fehlerhaft(hc, tmp_path):
     modules = tmp_path / "usr/share/havora/modules/x/crowdsec"
     modules.mkdir(parents=True)
     (modules / "hub.txt").write_text("crowdsecurity/linux\n")
+    with pytest.raises(hc.Error, match="typ"):
+        hc.hub_wanted()
+    (modules / "hub.txt").write_text("remove crowdsecurity/linux\n")
     with pytest.raises(hc.Error, match="typ"):
         hc.hub_wanted()
 

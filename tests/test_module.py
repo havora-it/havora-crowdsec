@@ -55,6 +55,7 @@ def test_schema_beispiele(fragment):
     {"blocklists": [{"name": "x", "url": "https://example.org/x", "interval": "1d"}]},
     {"default_blocklists": {"firehol": True}},
     {"ban_duration": "4"},
+    {"login_ban_duration": "10"},
     {"allowlist": ["büro"]},
 ])
 def test_schema_ungueltig(fragment, crowdsec):
@@ -221,14 +222,21 @@ def test_bootstrap_wie_vorlagen(render, make_config, tmp_path, env, sources, cro
 
 def test_profile_sperrdauer(render, make_config):
     docs = list(yaml.safe_load_all(render("profiles.yaml.j2", make_config({"ban_duration": "12h"}))))
-    assert [d["decisions"][0]["duration"] for d in docs] == ["12h", "12h"]
-    assert [d["decisions"][0]["duration"] for d in yaml.safe_load_all(render("profiles.yaml.j2", make_config()))] == ["4h", "4h"]
+    assert [d["decisions"][0]["duration"] for d in docs] == ["10m", "12h", "12h"]
+    assert [d["decisions"][0]["duration"] for d in yaml.safe_load_all(render("profiles.yaml.j2", make_config()))] == ["10m", "4h", "4h"]
+    docs = list(yaml.safe_load_all(render("profiles.yaml.j2", make_config({"login_ban_duration": "15m"}))))
+    assert docs[0]["name"] == "havora_login_remediation" and docs[0]["decisions"][0]["duration"] == "15m"
+    # Fehlanmeldungen vor dem Standardprofil, nur Szenarien havora/*-login-bf
+    assert docs[0]["on_success"] == "break"
+    assert 'startsWith "havora/"' in docs[0]["filters"][0] and 'endsWith "-login-bf"' in docs[0]["filters"][0]
 
 
 def test_bouncer(render, make_config):
     data = yaml.safe_load(render("bouncer.yaml.local.j2", make_config()))
     assert data["api_url"] == "http://127.0.0.1:8180/" and data["api_key"] == "SCHLUESSEL"
     assert data["mode"] == "nftables"
+    # Anmeldesperren nur im Caddy-Bouncer (Sperrseite), nicht in der Firewall
+    assert data["scenarios_not_containing"] == ["-login-bf"]
 
 
 def test_bouncer_pruefung_eigener_netz_namespace():

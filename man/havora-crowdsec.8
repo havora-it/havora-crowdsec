@@ -33,7 +33,8 @@ Aufruf durch \fIhavora-crowdsec-sync.service\fR, den \fBhavora apply\fR
 bei Änderungen neu startet. Entfernt die Erfassung aus \fBcscli setup\fR
 der Paketinstallation, hält die Central API aus (\fBcrowdsec.capi\fR),
 trägt Maschine und Bouncer-Schlüssel in die LAPI ein, installiert fehlende
-Hub-Einträge der Module (\fI/usr/share/havora/modules/*/crowdsec/hub.txt\fR)
+Hub-Einträge der Module (\fI/usr/share/havora/modules/*/crowdsec/hub.txt\fR),
+entfernt dort mit \fBremove\fR abgelöste Einträge
 und gleicht die Allowlist \fBhavora\fR ab: WireGuard-Netz und Peers,
 \fBaccess.internal_networks\fR, Tang, Replikationsziel und
 \fBcrowdsec.allowlist\fR. Adressen darin sperrt weder ein Szenario noch
