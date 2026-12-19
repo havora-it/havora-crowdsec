@@ -235,6 +235,8 @@ def test_bouncer(render, make_config):
     data = yaml.safe_load(render("bouncer.yaml.local.j2", make_config()))
     assert data["api_url"] == "http://127.0.0.1:8180/" and data["api_key"] == "SCHLUESSEL"
     assert data["mode"] == "nftables"
+    # Anmeldesperren nur im Caddy-Bouncer (Sperrseite), nicht in der Firewall
+    assert data["scenarios_not_containing"] == ["-login-bf"]
 
 
 def test_bouncer_pruefung_eigener_netz_namespace():

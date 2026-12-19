@@ -7,6 +7,9 @@ havora-crowdsec (0.7.0) unstable; urgency=medium
   * hub.txt: Zeilen "remove <typ> <name>" entfernen einen Hub-Eintrag, den
     ein Modul durch eigene Parser und Szenarien ersetzt (sofern kein
     anderes Modul ihn wünscht).
+  * nftables-Bouncer: Anmeldesperren (Szenarien *-login-bf) nicht in der
+    Firewall (scenarios_not_containing); sie setzt der Bouncer in Caddy mit
+    Sperrseite durch (havora-proxy 0.36.0).
 
  -- Thorsten Spille <thorsten@spille-it.de>  Sat, 19 Dec 2026 14:30:00 +0100
 

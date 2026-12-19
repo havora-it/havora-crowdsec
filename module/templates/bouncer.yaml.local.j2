@@ -9,6 +9,11 @@ api_key: {{ secret('crowdsec_bouncer_key') }}
 log_mode: stdout
 deny_action: DROP
 deny_log: false
+# Anmeldesperren (Szenarien havora/<modul>-login-bf) übernimmt nur der
+# Bouncer in Caddy (havora-proxy): Er zeigt eine Sperrseite. Eine Sperre in
+# der Firewall ließe die Verbindung ins Leere laufen, Gäste sähen nur eine
+# Zeitüberschreitung. Anmeldungen gehen ohnehin nur über Caddy (ab 0.7.0)
+scenarios_not_containing: ["-login-bf"]
 blacklists_ipv4: crowdsec-blacklists
 blacklists_ipv6: crowdsec6-blacklists
 nftables:
