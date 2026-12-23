@@ -13,7 +13,7 @@ Package: havora-crowdsec
 Architecture: all
 Depends: crowdsec (>= 1.8),
          crowdsec-firewall-bouncer-nftables (>= 0.0.36),
-         havora-core (>= 0.172.5),
+         havora-core (>= 0.185.0),
          havora-firewall,
          havora-host (>= 0.80.0),
          nftables,
