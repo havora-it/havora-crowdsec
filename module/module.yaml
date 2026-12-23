@@ -14,6 +14,12 @@ secrets:
   # API-Schlüssel des nftables-Bouncers; havora-crowdsec sync trägt ihn in
   # die LAPI ein
   - {name: crowdsec_bouncer_key, type: token}
+# Stufe für Neustarts (ADR 0058, havora-core >= 0.185.0): wann außerhalb des
+# Wartungsfensters neu gestartet werden darf.
+# CrowdSec und Bouncer: Entscheidungen bleiben in der LAPI-Datenbank bzw.
+# im nft-Set (instant)
+restart:
+  default: instant
 files:
   # Paketquelle für crowdsec und den Bouncer (Spiegel, ADR 0023); der
   # Installer legt dieselbe Datei schon vor der ersten Installation an

@@ -1,3 +1,11 @@
+havora-crowdsec (0.8.0) unstable; urgency=medium
+
+  * Stufe instant (ADR 0058): Entscheidungen bleiben in LAPI-Datenbank
+    und nft-Set.
+  * Braucht havora-core >= 0.185.0 (restart im Modulvertrag).
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Wed, 23 Dec 2026 14:00:00 +0100
+
 havora-crowdsec (0.7.0) unstable; urgency=medium
 
   * Sperre nach Fehlanmeldungen (Entscheidung Thorsten 2026-12-19): neues
